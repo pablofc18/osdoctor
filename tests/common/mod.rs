@@ -26,6 +26,13 @@ pub fn sample_results() -> Vec<CheckResult> {
             "Root filesystem has 403 GB free",
             "",
         ),
+        CheckResult::new(
+            "boot-disk-space",
+            "System",
+            Ok,
+            "Boot partition has 1736 MB free",
+            "",
+        ),
         CheckResult::new("tmp-writable", "System", Ok, "/tmp is writable", ""),
         CheckResult::new(
             "memory-info",
