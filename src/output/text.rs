@@ -33,6 +33,10 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 /// indentation.
 const EXPLAIN_WIDTH: usize = 72;
 
+/// Width available to a detail line: 80 columns minus the 6-character
+/// indentation.
+const DETAIL_WIDTH: usize = 74;
+
 pub fn render_text(results: &[CheckResult], color: bool, explain: bool) -> String {
     let reset = if color { "\x1b[0m" } else { "" };
     let dim = if color { "\x1b[90m" } else { "" };
@@ -54,8 +58,10 @@ pub fn render_text(results: &[CheckResult], color: bool, explain: bool) -> Strin
             reset,
             r.message
         ));
-        if !r.detail.is_empty() {
-            out.push_str(&format!("      {}{}{}\n", dim, r.detail, reset));
+        // Each line of the detail is wrapped on its own, so line breaks a
+        // check put there are kept.
+        for line in r.detail.lines().flat_map(|l| wrap(l, DETAIL_WIDTH)) {
+            out.push_str(&format!("      {dim}{line}{reset}\n"));
         }
         if explain && !r.explain.is_empty() {
             for (n, line) in wrap(r.explain, EXPLAIN_WIDTH).iter().enumerate() {
@@ -188,6 +194,77 @@ mod tests {
             assert!(l.ends_with("\x1b[0m"), "{l:?}");
         }
         assert!(n >= 3);
+    }
+
+    const LONG_DETAIL: &str = "/etc/conf.d/wireless-regdom.pacnew, /etc/locale.gen.pacnew, /etc/mkinitcpio.conf.d/omarchy_hooks.conf.pacnew, /etc/pacman.d/mirrorlist.pacnew, /etc/sddm.conf.d/10-wayland.conf.pacnew";
+
+    fn detail_row(detail: &str) -> Vec<CheckResult> {
+        vec![CheckResult::new(
+            "d",
+            "Packages",
+            CheckStatus::Ok,
+            "row",
+            detail,
+        )]
+    }
+
+    /// The detail lines of a single-row plain render: everything between the
+    /// row line and the blank line before the summary.
+    fn detail_lines(out: &str) -> Vec<&str> {
+        out.lines().skip(2).take_while(|l| !l.is_empty()).collect()
+    }
+
+    #[test]
+    fn long_detail_wraps_at_80_with_indent() {
+        let out = render_text(&detail_row(LONG_DETAIL), false, false);
+        let lines = detail_lines(&out);
+        assert!(lines.len() >= 3, "{lines:?}");
+        for l in &lines {
+            assert!(l.chars().count() <= 80, "{l:?}");
+            assert!(
+                l.starts_with("      ") && !l.starts_with("       "),
+                "{l:?}"
+            );
+        }
+        let words: Vec<&str> = lines.iter().map(|l| l.trim_start()).collect();
+        assert_eq!(words.join(" "), LONG_DETAIL);
+    }
+
+    #[test]
+    fn short_detail_is_unchanged() {
+        let out = render_text(&detail_row("Linux x"), false, false);
+        assert_eq!(detail_lines(&out), ["      Linux x"]);
+    }
+
+    #[test]
+    fn detail_word_longer_than_width_stays_whole() {
+        let long = format!("/{}", "a".repeat(100));
+        let out = render_text(&detail_row(&format!("x {long} y")), false, false);
+        let indented = format!("      {long}");
+        assert_eq!(
+            detail_lines(&out),
+            ["      x", indented.as_str(), "      y"]
+        );
+    }
+
+    #[test]
+    fn detail_keeps_its_own_line_breaks() {
+        let out = render_text(&detail_row("first line\nsecond line"), false, false);
+        assert_eq!(
+            detail_lines(&out),
+            ["      first line", "      second line"]
+        );
+    }
+
+    #[test]
+    fn wrapped_detail_lines_each_reset_color() {
+        let out = render_text(&detail_row(LONG_DETAIL), true, false);
+        let lines: Vec<&str> = out.lines().filter(|l| l.starts_with("      ")).collect();
+        assert!(lines.len() >= 3);
+        for l in lines {
+            assert!(l.starts_with("      \x1b[90m"), "{l:?}");
+            assert!(l.ends_with("\x1b[0m"), "{l:?}");
+        }
     }
 
     #[test]
