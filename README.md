@@ -40,6 +40,7 @@ Packages
   ✓ pacman database is unlocked
   ✓ pacman log exists
   ✓ No orphan packages
+  ✓ No pending .pacnew/.pacsave files
 
 Desktop
   ✓ Wayland session detected
@@ -49,7 +50,7 @@ Desktop
 
 Summary
   Status: FAIL
-  Checks: 12 ok, 1 warning, 1 failure
+  Checks: 13 ok, 1 warning, 1 failure
 ```
 
 Output is colorized when writing to a terminal, and plain when piped or when
@@ -88,6 +89,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | Packages | `pacman-lock`             | `/var/lib/pacman/db.lck` present → FAIL                              |
 | Packages | `pacman-log`              | `/var/log/pacman.log` exists and is readable                         |
 | Packages | `orphan-packages`         | Orphans via libalpm or `pacman -Qdtq` (SKIP without pacman or when pacman fails) |
+| Packages | `pacnew-files`            | `*.pacnew` / `*.pacsave` files under `/etc` (WARN = configs awaiting review; unreadable directories are skipped; SKIP without pacman) |
 | Desktop  | `wayland-session`         | `XDG_SESSION_TYPE=wayland`                                            |
 | Desktop  | `hyprland-socket`         | Hyprland IPC socket exists (SKIP when not running Hyprland)          |
 | Desktop  | `hyprland-binds`          | The program of each `exec` bind resolves to an executable (follows `source =` includes, expands `$variables`) |
@@ -245,7 +247,7 @@ fi
 ```json
 {
   "status": "fail",
-  "summary": { "ok": 12, "warn": 1, "fail": 1, "skip": 0 },
+  "summary": { "ok": 13, "warn": 1, "fail": 1, "skip": 0 },
   "groups": [
     {
       "name": "System",

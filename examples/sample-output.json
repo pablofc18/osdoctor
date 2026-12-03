@@ -1,7 +1,7 @@
 {
   "status": "fail",
   "summary": {
-    "ok": 12,
+    "ok": 13,
     "warn": 1,
     "fail": 1,
     "skip": 0
@@ -70,6 +70,11 @@
           "id": "orphan-packages",
           "status": "ok",
           "message": "No orphan packages"
+        },
+        {
+          "id": "pacnew-files",
+          "status": "ok",
+          "message": "No pending .pacnew/.pacsave files"
         }
       ]
     },

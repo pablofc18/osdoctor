@@ -1,5 +1,5 @@
-//! Packages checks: pacman db lock, log, and orphan
-//! packages.
+//! Packages checks: pacman db lock, log, orphan packages, and pending
+//! .pacnew/.pacsave files under /etc.
 //!
 //! The orphan-package lookup sits behind a small backend seam. `query_pacman`
 //! runs `pacman -Qdtq`; when built with the `libalpm` feature,
@@ -12,9 +12,15 @@ use crate::model::{CheckResult, CheckStatus};
 use crate::util::exec::run_capture;
 use crate::util::fs::{file_exists, file_readable, is_executable_in_path};
 use crate::util::strings::Detail;
+use std::path::Path;
 
 const GROUP: &str = "Packages";
 pub(crate) const DETAIL_CAP: usize = 1024;
+const PACNEW_ROOT: &str = "/etc";
+/// How many directory levels below the root are searched.
+const PACNEW_MAX_DEPTH: usize = 16;
+/// How many paths the pacnew-files detail lists before "and N more".
+const PACNEW_DETAIL_PATHS: usize = 10;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum QueryStatus {
@@ -147,6 +153,9 @@ pub fn run(results: &mut Vec<CheckResult>, cfg: &Config) {
     if cfg.enabled("orphan-packages") {
         emit(results, &query_orphans());
     }
+    if cfg.enabled("pacnew-files") {
+        check_pacnew(results);
+    }
 }
 
 fn check_lock(results: &mut Vec<CheckResult>) {
@@ -205,9 +214,249 @@ permission, or whether LogFile in /etc/pacman.conf points somewhere else.",
     }
 }
 
+fn check_pacnew(results: &mut Vec<CheckResult>) {
+    results.push(pacnew_result(
+        is_executable_in_path("pacman"),
+        Path::new(PACNEW_ROOT),
+    ));
+}
+
+/// Every `*.pacnew` / `*.pacsave` file under `root`, sorted, or None when
+/// `root` itself cannot be read.
+///
+/// Symlinks are never followed (a link named `*.pacnew` is still reported, a
+/// linked directory is not entered), at most `PACNEW_MAX_DEPTH` levels are
+/// searched, and subdirectories that cannot be read are skipped silently:
+/// many directories under /etc are readable by root only.
+fn find_pacnew(root: &Path) -> Option<Vec<std::path::PathBuf>> {
+    let mut found = Vec::new();
+    let mut pending = vec![(root.to_path_buf(), std::fs::read_dir(root).ok()?, 0)];
+    while let Some((dir, entries, depth)) = pending.pop() {
+        for entry in entries.filter_map(Result::ok) {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let name = entry.file_name();
+            if kind.is_dir() {
+                if depth + 1 < PACNEW_MAX_DEPTH {
+                    let sub = dir.join(&name);
+                    if let Ok(sub_entries) = std::fs::read_dir(&sub) {
+                        pending.push((sub, sub_entries, depth + 1));
+                    }
+                }
+            } else if name.as_encoded_bytes().ends_with(b".pacnew")
+                || name.as_encoded_bytes().ends_with(b".pacsave")
+            {
+                found.push(dir.join(&name));
+            }
+        }
+    }
+    found.sort();
+    Some(found)
+}
+
+/// `path` for display, with control characters replaced by '?' so a crafted
+/// file name cannot inject terminal escapes or extra lines into the report.
+fn printable(path: &Path) -> String {
+    path.to_string_lossy()
+        .chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
+/// The pacnew-files row, given whether pacman is installed and the directory
+/// to search (/etc outside tests).
+fn pacnew_result(pacman: bool, root: &Path) -> CheckResult {
+    const ID: &str = "pacnew-files";
+    let skip = |message: String| CheckResult::new(ID, GROUP, CheckStatus::Skip, message, "");
+    if !pacman {
+        return skip("Skipped .pacnew/.pacsave scan: pacman not available".to_string());
+    }
+    let Some(found) = find_pacnew(root) else {
+        return skip(format!(
+            "Skipped .pacnew/.pacsave scan: {} not readable",
+            root.display()
+        ));
+    };
+    if found.is_empty() {
+        return CheckResult::new(
+            ID,
+            GROUP,
+            CheckStatus::Ok,
+            "No pending .pacnew/.pacsave files",
+            "",
+        );
+    }
+    let mut detail: Vec<String> = found
+        .iter()
+        .take(PACNEW_DETAIL_PATHS)
+        .map(|p| printable(p))
+        .collect();
+    if found.len() > PACNEW_DETAIL_PATHS {
+        detail.push(format!("and {} more", found.len() - PACNEW_DETAIL_PATHS));
+    }
+    let plural = if found.len() == 1 { "" } else { "s" };
+    CheckResult::problem(
+        ID,
+        GROUP,
+        CheckStatus::Warn,
+        format!("{} pending .pacnew/.pacsave file{plural}", found.len()),
+        detail.join(", "),
+        EXPLAIN_PACNEW,
+    )
+}
+
+const EXPLAIN_PACNEW: &str = "When an upgrade ships a new version of a config file you have \
+modified, pacman keeps your file and writes the packaged one next to it as .pacnew. When a \
+package with a modified config file is removed or replaced, your file is kept as .pacsave. \
+Until they are reviewed, the active config may be missing new options or defaults that the \
+updated package expects, or changes you made may no longer be in effect. Compare each file \
+with the one it belongs to and merge the differences; pacdiff from pacman-contrib walks \
+through them one by one.";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A temp tree holding an empty file at each relative path in `files`.
+    fn etc_tree(files: &[&str]) -> std::path::PathBuf {
+        let root = crate::unique_dir("pacnew");
+        for f in files {
+            let path = root.join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        root
+    }
+
+    #[test]
+    fn pacnew_ok_when_none_found() {
+        let root = etc_tree(&["pacman.conf", "a/b/c.conf", "x.pacnew.bak", "pacnew"]);
+        let r = pacnew_result(true, &root);
+        assert_eq!(r.id, "pacnew-files");
+        assert_eq!(r.group, "Packages");
+        assert_eq!((r.status, r.explain), (CheckStatus::Ok, ""));
+        assert_eq!(r.message, "No pending .pacnew/.pacsave files");
+        assert_eq!(r.detail, "");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pacnew_warn_lists_sorted_paths() {
+        let root = etc_tree(&[
+            "pacman.conf.pacnew",
+            "ssh/sshd_config.pacsave",
+            "a/deep/er/x.conf.pacnew",
+            "ssh/sshd_config",
+        ]);
+        // A directory with a matching name is not a pending file.
+        std::fs::create_dir(root.join("dir.pacnew")).unwrap();
+        let r = pacnew_result(true, &root);
+        assert_eq!(r.status, CheckStatus::Warn);
+        assert_eq!(r.message, "3 pending .pacnew/.pacsave files");
+        let d = root.display();
+        assert_eq!(
+            r.detail,
+            format!(
+                "{d}/a/deep/er/x.conf.pacnew, {d}/pacman.conf.pacnew, {d}/ssh/sshd_config.pacsave"
+            )
+        );
+        assert!(r.explain.contains("pacdiff"), "{}", r.explain);
+
+        let one = etc_tree(&["only.pacsave"]);
+        let r = pacnew_result(true, &one);
+        assert_eq!(r.message, "1 pending .pacnew/.pacsave file");
+        assert_eq!(r.detail, format!("{}/only.pacsave", one.display()));
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(one).unwrap();
+    }
+
+    #[test]
+    fn pacnew_detail_is_capped() {
+        let names: Vec<String> = (0..13).map(|i| format!("f{i:02}.pacnew")).collect();
+        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+        let root = etc_tree(&refs);
+        let r = pacnew_result(true, &root);
+        assert_eq!(r.message, "13 pending .pacnew/.pacsave files");
+        let d = root.display();
+        let shown: Vec<String> = (0..10).map(|i| format!("{d}/f{i:02}.pacnew")).collect();
+        assert_eq!(r.detail, format!("{}, and 3 more", shown.join(", ")));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pacnew_does_not_follow_symlinks() {
+        let outside = etc_tree(&["leak.conf.pacnew"]);
+        let root = etc_tree(&[]);
+        std::os::unix::fs::symlink(&outside, root.join("linked-dir")).unwrap();
+        // A loop must not hang or recurse.
+        std::os::unix::fs::symlink(&root, root.join("loop")).unwrap();
+        let r = pacnew_result(true, &root);
+        assert_eq!(r.status, CheckStatus::Ok, "{}", r.detail);
+        std::fs::remove_dir_all(root).unwrap();
+        std::fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[test]
+    fn pacnew_depth_is_bounded() {
+        let deep = format!("{}x.pacnew", "d/".repeat(PACNEW_MAX_DEPTH + 1));
+        let shallow = format!("{}y.pacnew", "d/".repeat(PACNEW_MAX_DEPTH - 1));
+        let root = etc_tree(&[&deep, &shallow]);
+        let r = pacnew_result(true, &root);
+        assert_eq!(r.message, "1 pending .pacnew/.pacsave file");
+        assert!(r.detail.ends_with("/y.pacnew"), "{}", r.detail);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pacnew_skips_unreadable_subdirs() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = etc_tree(&["ok.pacnew", "secret/hidden.pacnew"]);
+        let secret = root.join("secret");
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let r = pacnew_result(true, &root);
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(r.status, CheckStatus::Warn);
+        // root can read anything, so only assert the skip as a normal user.
+        // SAFETY: geteuid has no preconditions.
+        if unsafe { libc::geteuid() } != 0 {
+            assert_eq!(r.message, "1 pending .pacnew/.pacsave file");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pacnew_skip_without_pacman_or_root() {
+        let root = etc_tree(&["a.pacnew"]);
+        let r = pacnew_result(false, &root);
+        assert_eq!((r.status, r.explain), (CheckStatus::Skip, ""));
+        assert_eq!(
+            r.message,
+            "Skipped .pacnew/.pacsave scan: pacman not available"
+        );
+
+        let missing = root.join("nope");
+        let r = pacnew_result(true, &missing);
+        assert_eq!((r.status, r.explain), (CheckStatus::Skip, ""));
+        assert_eq!(
+            r.message,
+            format!(
+                "Skipped .pacnew/.pacsave scan: {} not readable",
+                missing.display()
+            )
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pacnew_paths_are_printable() {
+        let root = etc_tree(&["bad\x1b[31m\nname.pacnew"]);
+        let r = pacnew_result(true, &root);
+        assert_eq!(r.status, CheckStatus::Warn);
+        assert!(!r.detail.chars().any(char::is_control), "{:?}", r.detail);
+        assert!(r.detail.ends_with("/bad?[31m?name.pacnew"), "{}", r.detail);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     fn last(r: &[CheckResult]) -> &CheckResult {
         r.last().unwrap()
