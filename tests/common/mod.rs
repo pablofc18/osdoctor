@@ -58,6 +58,13 @@ pub fn sample_results() -> Vec<CheckResult> {
         CheckResult::new("pacman-log", "Packages", Ok, "pacman log exists", ""),
         CheckResult::new("orphan-packages", "Packages", Ok, "No orphan packages", ""),
         CheckResult::new(
+            "pacnew-files",
+            "Packages",
+            Ok,
+            "No pending .pacnew/.pacsave files",
+            "",
+        ),
+        CheckResult::new(
             "wayland-session",
             "Desktop",
             Ok,
