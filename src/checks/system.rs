@@ -1,13 +1,16 @@
-//! System checks: kernel, root disk space, /tmp writability, memory.
-//! Uses libc uname/statvfs and /proc/meminfo; never shells out.
+//! System checks: kernel, kernel modules, root disk space, /tmp writability,
+//! memory. Uses libc uname/statvfs, /usr/lib/modules and /proc/meminfo; never
+//! shells out.
 
 use crate::config::{Config, Thresholds};
 use crate::model::{CheckResult, CheckStatus};
 use crate::util::fs::path_writable;
 use std::ffi::CStr;
+use std::path::Path;
 
 const GROUP: &str = "System";
 const GIB: u64 = 1024 * 1024 * 1024;
+const MODULES_ROOT: &str = "/usr/lib/modules";
 
 fn uname() -> Option<(String, String, String)> {
     unsafe {
@@ -138,6 +141,9 @@ pub fn run(results: &mut Vec<CheckResult>, cfg: &Config) {
     if cfg.enabled("kernel-version") {
         run_kernel(results);
     }
+    if cfg.enabled("kernel-modules-match") {
+        run_kernel_modules(results);
+    }
     if cfg.enabled("root-disk-space") {
         run_disk(results, &cfg.thresholds);
     }
@@ -229,9 +235,124 @@ everyone, with the sticky bit set.",
     }
 }
 
+/// The kernel-modules-match row for the running `release` (None = uname
+/// failed), given the directory that holds one subdirectory per installed
+/// kernel.
+///
+/// The release is only compared against directory names, never joined into a
+/// path. A missing, unreadable or empty root is SKIP, not WARN: containers and
+/// unusual layouts have no modules to check, which is not a problem.
+fn modules_result(release: Option<&str>, root: &Path) -> CheckResult {
+    const ID: &str = "kernel-modules-match";
+    let skip = |message: String| CheckResult::new(ID, GROUP, CheckStatus::Skip, message, "");
+    let Some(release) = release else {
+        return skip("Kernel release unknown".to_string());
+    };
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return skip(format!("{} not readable", root.display()));
+    };
+    let mut installed: Vec<String> = entries
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    if installed.is_empty() {
+        return skip(format!("No kernel modules installed in {}", root.display()));
+    }
+    if installed.iter().any(|name| name == release) {
+        return CheckResult::new(
+            ID,
+            GROUP,
+            CheckStatus::Ok,
+            "Kernel modules match running kernel",
+            "",
+        );
+    }
+    installed.sort();
+    CheckResult::problem(
+        ID,
+        GROUP,
+        CheckStatus::Warn,
+        format!("No kernel modules for running kernel {release}"),
+        format!("Installed: {}", installed.join(", ")),
+        EXPLAIN_MODULES_MISSING,
+    )
+}
+
+const EXPLAIN_MODULES_MISSING: &str = "The running kernel has no module directory in \
+/usr/lib/modules. This almost always means the kernel package was upgraded or removed and \
+the system has not been rebooted since. Modules that are not loaded yet, such as drivers for \
+newly plugged USB devices, filesystems or sound, will fail to load until you reboot into the \
+installed kernel.";
+
+fn run_kernel_modules(results: &mut Vec<CheckResult>) {
+    let release = uname().map(|(_, release, _)| release);
+    results.push(modules_result(release.as_deref(), Path::new(MODULES_ROOT)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A temp modules root holding one empty directory per name in `dirs`.
+    fn modules_root(dirs: &[&str]) -> std::path::PathBuf {
+        let root = crate::unique_dir("modules");
+        for d in dirs {
+            std::fs::create_dir(root.join(d)).unwrap();
+        }
+        root
+    }
+
+    #[test]
+    fn modules_ok_when_running_release_is_installed() {
+        let root = modules_root(&["6.1.0-old", "6.2.0-arch1-1"]);
+        let r = modules_result(Some("6.2.0-arch1-1"), &root);
+        assert_eq!(r.id, "kernel-modules-match");
+        assert_eq!(r.group, "System");
+        assert_eq!((r.status, r.explain), (CheckStatus::Ok, ""));
+        assert_eq!(r.message, "Kernel modules match running kernel");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn modules_warn_when_running_release_is_missing() {
+        let root = modules_root(&["6.3.0-arch1-1", "6.2.9-arch1-1"]);
+        // A plain file named like the release must not count as installed.
+        std::fs::write(root.join("6.2.0-arch1-1"), "").unwrap();
+        let r = modules_result(Some("6.2.0-arch1-1"), &root);
+        assert_eq!(r.status, CheckStatus::Warn);
+        assert_eq!(
+            r.message,
+            "No kernel modules for running kernel 6.2.0-arch1-1"
+        );
+        assert_eq!(r.detail, "Installed: 6.2.9-arch1-1, 6.3.0-arch1-1");
+        assert!(r.explain.contains("reboot"), "{}", r.explain);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn modules_skip_when_it_cannot_tell() {
+        let empty = modules_root(&[]);
+        let missing = empty.join("nope");
+        for (r, message) in [
+            (
+                modules_result(None, &empty),
+                "Kernel release unknown".to_string(),
+            ),
+            (
+                modules_result(Some("6.2.0"), &missing),
+                format!("{} not readable", missing.display()),
+            ),
+            (
+                modules_result(Some("6.2.0"), &empty),
+                format!("No kernel modules installed in {}", empty.display()),
+            ),
+        ] {
+            assert_eq!((r.status, r.explain), (CheckStatus::Skip, ""));
+            assert_eq!(r.message, message);
+        }
+        std::fs::remove_dir_all(empty).unwrap();
+    }
 
     #[test]
     fn meminfo_parse() {
@@ -325,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    fn run_emits_four_system_checks() {
+    fn run_emits_five_system_checks() {
         let mut results = Vec::new();
         run(&mut results, &Config::default());
         let ids: Vec<&str> = results.iter().map(|r| r.id).collect();
@@ -333,6 +454,7 @@ mod tests {
             ids,
             [
                 "kernel-version",
+                "kernel-modules-match",
                 "root-disk-space",
                 "tmp-writable",
                 "memory-info"

@@ -27,6 +27,7 @@ $ osdoctor scan
 System
   ✓ Kernel detected: 7.0.9-arch2-1
       Linux 7.0.9-arch2-1 #1 SMP PREEMPT_DYNAMIC Fri, 22 May 2026 19:25:09 +0000
+  ✓ Kernel modules match running kernel
   ✓ Root filesystem has 403 GB free
   ✓ /tmp is writable
   ✓ Memory: 26792 MB available of 31956 MB
@@ -48,7 +49,7 @@ Desktop
 
 Summary
   Status: FAIL
-  Checks: 11 ok, 1 warning, 1 failure
+  Checks: 12 ok, 1 warning, 1 failure
 ```
 
 Output is colorized when writing to a terminal, and plain when piped or when
@@ -78,6 +79,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | Group    | ID                        | What it checks                                                        |
 |----------|---------------------------|-----------------------------------------------------------------------|
 | System   | `kernel-version`          | Kernel release via `uname(2)`                                         |
+| System   | `kernel-modules-match`    | `/usr/lib/modules` has the running kernel (WARN = reboot likely pending after a kernel upgrade; SKIP when there are no modules to check) |
 | System   | `root-disk-space`         | Free space on `/` (WARN < 10 GB, FAIL < 2 GB)                         |
 | System   | `tmp-writable`            | `/tmp` is writable                                                   |
 | System   | `memory-info`             | `/proc/meminfo` (WARN when < 10% available)                          |
@@ -243,7 +245,7 @@ fi
 ```json
 {
   "status": "fail",
-  "summary": { "ok": 11, "warn": 1, "fail": 1, "skip": 0 },
+  "summary": { "ok": 12, "warn": 1, "fail": 1, "skip": 0 },
   "groups": [
     {
       "name": "System",

@@ -60,7 +60,7 @@ fn bin_in(home: &Path) -> Command {
 }
 
 const SYSTEM_OFF_EXCEPT_TMP: &str =
-    "[checks]\nkernel-version = \"off\"\nroot-disk-space = \"off\"\nmemory-info = \"off\"\n";
+    "[checks]\nkernel-version = \"off\"\nkernel-modules-match = \"off\"\nroot-disk-space = \"off\"\nmemory-info = \"off\"\n";
 
 #[test]
 fn version_prints_exact_line() {
@@ -272,7 +272,7 @@ fn config_flag_twice_exits_three() {
 
 #[test]
 fn strict_applies_after_overrides() {
-    let base = "[thresholds]\nmemory_warn_percent = 100\n[checks]\nkernel-version = \"off\"\nroot-disk-space = \"off\"\ntmp-writable = \"off\"\n";
+    let base = "[thresholds]\nmemory_warn_percent = 100\n[checks]\nkernel-version = \"off\"\nkernel-modules-match = \"off\"\nroot-disk-space = \"off\"\ntmp-writable = \"off\"\n";
     let run = |extra: &str, strict: bool| {
         let (home, file) = config_home_with(&format!("{base}{extra}"));
         let mut cmd = bin_in(&home);
@@ -297,7 +297,7 @@ fn dev_null_config_means_defaults() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("kernel-version"));
 }
 
-const MEMORY_WARN_CONFIG: &str = "[checks]\nkernel-version = \"off\"\nroot-disk-space = \"off\"\ntmp-writable = \"off\"\n\n[thresholds]\nmemory_warn_percent = 100\n";
+const MEMORY_WARN_CONFIG: &str = "[checks]\nkernel-version = \"off\"\nkernel-modules-match = \"off\"\nroot-disk-space = \"off\"\ntmp-writable = \"off\"\n\n[thresholds]\nmemory_warn_percent = 100\n";
 
 #[test]
 fn explain_flag_shows_explanations() {
