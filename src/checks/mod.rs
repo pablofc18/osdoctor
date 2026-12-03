@@ -13,10 +13,11 @@ use crate::config::Config;
 use crate::model::CheckResult;
 
 /// Every check ID, in report order.
-pub const CHECK_IDS: [&str; 15] = [
+pub const CHECK_IDS: [&str; 16] = [
     "kernel-version",
     "kernel-modules-match",
     "root-disk-space",
+    "boot-disk-space",
     "tmp-writable",
     "memory-info",
     "failed-system-services",
@@ -67,7 +68,7 @@ mod tests {
 
     // Orchestration contract: all four groups run, contiguously, in
     // System -> Services -> Packages -> Desktop order. The fixed-shape groups
-    // always emit a known number of rows (System=5, Services=2, Packages=4);
+    // always emit a known number of rows (System=6, Services=2, Packages=4);
     // the Desktop group emits the two env checks plus host-dependent
     // bind/script rows (>=1 each), so its total is host-dependent and only
     // bounded below. (The plan's original exact "== 13" assertion only holds on
@@ -92,7 +93,7 @@ mod tests {
         assert_eq!(order, ["System", "Services", "Packages", "Desktop"]);
 
         let count = |name: &str| groups.iter().filter(|&&g| g == name).count();
-        assert_eq!(count("System"), 5);
+        assert_eq!(count("System"), 6);
         assert_eq!(count("Services"), 2);
         assert_eq!(count("Packages"), 4);
         assert!(
@@ -139,6 +140,7 @@ mod tests {
             "kernel-version",
             "kernel-modules-match",
             "root-disk-space",
+            "boot-disk-space",
             "tmp-writable",
             "memory-info",
         ]);

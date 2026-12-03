@@ -29,6 +29,7 @@ System
       Linux 7.0.9-arch2-1 #1 SMP PREEMPT_DYNAMIC Fri, 22 May 2026 19:25:09 +0000
   ✓ Kernel modules match running kernel
   ✓ Root filesystem has 403 GB free
+  ✓ Boot partition has 1736 MB free
   ✓ /tmp is writable
   ✓ Memory: 26792 MB available of 31956 MB
 
@@ -50,7 +51,7 @@ Desktop
 
 Summary
   Status: FAIL
-  Checks: 13 ok, 1 warning, 1 failure
+  Checks: 14 ok, 1 warning, 1 failure
 ```
 
 Output is colorized when writing to a terminal, and plain when piped or when
@@ -82,6 +83,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | System   | `kernel-version`          | Kernel release via `uname(2)`                                         |
 | System   | `kernel-modules-match`    | `/usr/lib/modules` has the running kernel (WARN = reboot likely pending after a kernel upgrade; SKIP when there are no modules to check) |
 | System   | `root-disk-space`         | Free space on `/` (WARN < 10 GB, FAIL < 2 GB)                         |
+| System   | `boot-disk-space`         | Free space on `/boot` (WARN < 300 MB, FAIL < 100 MB; SKIP when `/boot` is missing or on the root filesystem) |
 | System   | `tmp-writable`            | `/tmp` is writable                                                   |
 | System   | `memory-info`             | `/proc/meminfo` (WARN when < 10% available)                          |
 | Services | `failed-system-services`  | Failed system units, via sd-bus or `systemctl --failed`              |
@@ -195,6 +197,8 @@ or pass `--config PATH`. Every key is optional. A sample is in
 [thresholds]
 disk_warn_gb = 10          # WARN when / has less free space than this
 disk_fail_gb = 2           # FAIL when / has less free space than this
+boot_warn_mb = 300         # WARN when a separate /boot has less free space than this
+boot_fail_mb = 100         # FAIL when a separate /boot has less free space than this
 memory_warn_percent = 10   # WARN when less than this % of memory is available
 
 [checks]
@@ -208,7 +212,10 @@ waybar-scripts = "warn"
 
 Rules:
 
-- `[thresholds]` set the limits used by the root disk space and memory checks.
+- `[thresholds]` set the limits used by the root and boot disk space and memory
+  checks. A threshold of `0` disables that level, and a fail limit must not
+  exceed its warn limit. The boot limits only apply when `/boot` is a separate
+  filesystem.
 - `[checks]` maps a check ID (see [Checks](#checks)) to a mode. `warn` and
   `fail` only affect results that are already WARN or FAIL; OK and SKIP rows are
   never changed. `off` hides the check and skips running it.
@@ -247,7 +254,7 @@ fi
 ```json
 {
   "status": "fail",
-  "summary": { "ok": 13, "warn": 1, "fail": 1, "skip": 0 },
+  "summary": { "ok": 14, "warn": 1, "fail": 1, "skip": 0 },
   "groups": [
     {
       "name": "System",

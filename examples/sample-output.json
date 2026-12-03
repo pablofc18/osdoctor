@@ -1,7 +1,7 @@
 {
   "status": "fail",
   "summary": {
-    "ok": 13,
+    "ok": 14,
     "warn": 1,
     "fail": 1,
     "skip": 0
@@ -25,6 +25,11 @@
           "id": "root-disk-space",
           "status": "ok",
           "message": "Root filesystem has 403 GB free"
+        },
+        {
+          "id": "boot-disk-space",
+          "status": "ok",
+          "message": "Boot partition has 1736 MB free"
         },
         {
           "id": "tmp-writable",

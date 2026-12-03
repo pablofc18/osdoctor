@@ -25,6 +25,10 @@ pub struct Thresholds {
     pub disk_warn_gb: u64,
     /// FAIL when / has less free space than this many GB.
     pub disk_fail_gb: u64,
+    /// WARN when a separate /boot has less free space than this many MB.
+    pub boot_warn_mb: u64,
+    /// FAIL when a separate /boot has less free space than this many MB.
+    pub boot_fail_mb: u64,
     /// WARN when less than this percentage of memory is available.
     pub memory_warn_percent: u64,
 }
@@ -34,6 +38,12 @@ impl Default for Thresholds {
         Thresholds {
             disk_warn_gb: 10,
             disk_fail_gb: 2,
+            // A kernel upgrade rewrites the kernel and its initramfs images
+            // (about 100-200 MB with a fallback image on Arch): below 100 MB
+            // the next one will likely not fit, below 300 MB there is little
+            // room for a second kernel or a larger initramfs.
+            boot_warn_mb: 300,
+            boot_fail_mb: 100,
             memory_warn_percent: 10,
         }
     }
@@ -72,6 +82,8 @@ struct RawConfig {
 struct RawThresholds {
     disk_warn_gb: Option<Spanned<u64>>,
     disk_fail_gb: Option<Spanned<u64>>,
+    boot_warn_mb: Option<Spanned<u64>>,
+    boot_fail_mb: Option<Spanned<u64>>,
     memory_warn_percent: Option<Spanned<u64>>,
 }
 
@@ -103,15 +115,39 @@ impl Config {
             if let Some(v) = &t.disk_fail_gb {
                 th.disk_fail_gb = *v.get_ref();
             }
-            if th.disk_fail_gb > th.disk_warn_gb {
-                // Point at disk_fail_gb if set, else at disk_warn_gb (one is set,
-                // since the defaults are consistent).
-                let at = t.disk_fail_gb.as_ref().or(t.disk_warn_gb.as_ref());
-                let n = at.map_or(1, |v| line(&v.span()));
-                return Err(err(format!(
-                    "disk_fail_gb ({}) must not exceed disk_warn_gb ({}) at line {n}",
-                    th.disk_fail_gb, th.disk_warn_gb
-                )));
+            if let Some(v) = &t.boot_warn_mb {
+                th.boot_warn_mb = *v.get_ref();
+            }
+            if let Some(v) = &t.boot_fail_mb {
+                th.boot_fail_mb = *v.get_ref();
+            }
+            for (fail_key, fail, fail_raw, warn_key, warn, warn_raw) in [
+                (
+                    "disk_fail_gb",
+                    th.disk_fail_gb,
+                    &t.disk_fail_gb,
+                    "disk_warn_gb",
+                    th.disk_warn_gb,
+                    &t.disk_warn_gb,
+                ),
+                (
+                    "boot_fail_mb",
+                    th.boot_fail_mb,
+                    &t.boot_fail_mb,
+                    "boot_warn_mb",
+                    th.boot_warn_mb,
+                    &t.boot_warn_mb,
+                ),
+            ] {
+                if fail > warn {
+                    // Point at the fail key if set, else at the warn key (one is
+                    // set, since the defaults are consistent).
+                    let at = fail_raw.as_ref().or(warn_raw.as_ref());
+                    let n = at.map_or(1, |v| line(&v.span()));
+                    return Err(err(format!(
+                        "{fail_key} ({fail}) must not exceed {warn_key} ({warn}) at line {n}"
+                    )));
+                }
             }
             if let Some(v) = &t.memory_warn_percent {
                 let pct = *v.get_ref();
@@ -215,6 +251,8 @@ mod tests {
             Thresholds {
                 disk_warn_gb: 10,
                 disk_fail_gb: 2,
+                boot_warn_mb: 300,
+                boot_fail_mb: 100,
                 memory_warn_percent: 10
             }
         );
@@ -223,7 +261,7 @@ mod tests {
     #[test]
     fn thresholds_parse() {
         let c = Config::parse(
-            "[thresholds]\ndisk_warn_gb = 50\ndisk_fail_gb = 5\nmemory_warn_percent = 20\n",
+            "[thresholds]\ndisk_warn_gb = 50\ndisk_fail_gb = 5\nboot_warn_mb = 500\nboot_fail_mb = 0\nmemory_warn_percent = 20\n",
             P,
         )
         .unwrap();
@@ -232,6 +270,8 @@ mod tests {
             Thresholds {
                 disk_warn_gb: 50,
                 disk_fail_gb: 5,
+                boot_warn_mb: 500,
+                boot_fail_mb: 0,
                 memory_warn_percent: 20
             }
         );
@@ -294,7 +334,7 @@ mod tests {
             "{e}"
         );
         assert!(
-            e.contains("known checks: kernel-version, kernel-modules-match, root-disk-space"),
+            e.contains("known checks: kernel-version, kernel-modules-match, root-disk-space, boot-disk-space"),
             "{e}"
         );
     }
@@ -317,6 +357,25 @@ mod tests {
             e.contains("disk_fail_gb (8) must not exceed disk_warn_gb (5)"),
             "{e}"
         );
+        let e = Config::parse("[thresholds]\nboot_warn_mb = 50\n\nboot_fail_mb = 80\n", P)
+            .unwrap_err()
+            .0;
+        assert!(
+            e.contains("boot_fail_mb (80) must not exceed boot_warn_mb (50) at line 4"),
+            "{e}"
+        );
+        // Lowering only boot_warn_mb below the default fail points at it.
+        let e = Config::parse("[thresholds]\nboot_warn_mb = 50\n", P)
+            .unwrap_err()
+            .0;
+        assert!(
+            e.contains("boot_fail_mb (100) must not exceed boot_warn_mb (50) at line 2"),
+            "{e}"
+        );
+        assert!(Config::parse("[thresholds]\nboot_mb = 1\n", P)
+            .unwrap_err()
+            .0
+            .contains("boot_mb"));
         let e = Config::parse("[thresholds]\nmemory_warn_percent = 101\n", P)
             .unwrap_err()
             .0;
@@ -393,6 +452,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.checks.get("waybar-scripts"), Some(&Mode::Warn));
+        // The example documents the defaults.
+        assert_eq!(c.thresholds, Thresholds::default());
     }
 
     #[test]

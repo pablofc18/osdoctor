@@ -1,6 +1,6 @@
-//! System checks: kernel, kernel modules, root disk space, /tmp writability,
-//! memory. Uses libc uname/statvfs, /usr/lib/modules and /proc/meminfo; never
-//! shells out.
+//! System checks: kernel, kernel modules, root and /boot disk space, /tmp
+//! writability, memory. Uses libc uname/stat/statvfs, /usr/lib/modules and
+//! /proc/meminfo; never shells out.
 
 use crate::config::{Config, Thresholds};
 use crate::model::{CheckResult, CheckStatus};
@@ -9,7 +9,8 @@ use std::ffi::CStr;
 use std::path::Path;
 
 const GROUP: &str = "System";
-const GIB: u64 = 1024 * 1024 * 1024;
+const MIB: u64 = 1024 * 1024;
+const GIB: u64 = 1024 * MIB;
 const MODULES_ROOT: &str = "/usr/lib/modules";
 
 fn uname() -> Option<(String, String, String)> {
@@ -38,6 +39,19 @@ fn statvfs_free_bytes(path: &str) -> Option<u64> {
     }
 }
 
+/// The ID of the device holding `path` (`st_dev`), or None when it cannot
+/// be statted. Two paths on the same filesystem share a device ID.
+fn device_of(path: &str) -> Option<u64> {
+    let c = std::ffi::CString::new(path).ok()?;
+    unsafe {
+        let mut st: libc::stat = std::mem::zeroed();
+        if libc::stat(c.as_ptr(), &mut st) != 0 {
+            return None;
+        }
+        Some(st.st_dev)
+    }
+}
+
 fn parse_meminfo_line(line: &str, key: &str) -> Option<u64> {
     let rest = line.strip_prefix(key)?.trim_start();
     let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -53,6 +67,18 @@ fn disk_status(free_bytes: u64, t: &Thresholds) -> CheckStatus {
     if free_bytes < t.disk_fail_gb.saturating_mul(GIB) {
         CheckStatus::Fail
     } else if free_bytes < t.disk_warn_gb.saturating_mul(GIB) {
+        CheckStatus::Warn
+    } else {
+        CheckStatus::Ok
+    }
+}
+
+/// Status for `free_bytes` free on a separate /boot. A threshold of 0 never
+/// triggers.
+fn boot_status(free_bytes: u64, t: &Thresholds) -> CheckStatus {
+    if free_bytes < t.boot_fail_mb.saturating_mul(MIB) {
+        CheckStatus::Fail
+    } else if free_bytes < t.boot_warn_mb.saturating_mul(MIB) {
         CheckStatus::Warn
     } else {
         CheckStatus::Ok
@@ -147,6 +173,9 @@ pub fn run(results: &mut Vec<CheckResult>, cfg: &Config) {
     if cfg.enabled("root-disk-space") {
         run_disk(results, &cfg.thresholds);
     }
+    if cfg.enabled("boot-disk-space") {
+        run_boot(results, &cfg.thresholds);
+    }
     if cfg.enabled("tmp-writable") {
         run_tmp(results);
     }
@@ -210,6 +239,56 @@ and suggests / is not mounted normally, for example inside a restricted containe
 
 fn run_disk(results: &mut Vec<CheckResult>, t: &Thresholds) {
     results.push(disk_result(statvfs_free_bytes("/"), t));
+}
+
+const EXPLAIN_BOOT_LOW: &str = "The /boot partition has less free space than the configured \
+threshold. A kernel upgrade writes a new kernel and new initramfs images there; when they do \
+not fit, mkinitcpio fails halfway and can leave the system unable to boot. Look in /boot for \
+kernels and initramfs images of kernels that are no longer installed, and for fallback \
+initramfs images, which are often the largest files there.";
+
+/// The boot-disk-space row, given the device IDs of / and /boot and the free
+/// space on /boot (None = stat or statvfs failed).
+///
+/// SKIP, not WARN, when /boot is missing, unreadable or on the root
+/// filesystem: many systems have no separate /boot, and root-disk-space
+/// already covers one that lives on /.
+fn boot_result(
+    root_dev: Option<u64>,
+    boot_dev: Option<u64>,
+    free_bytes: Option<u64>,
+    t: &Thresholds,
+) -> CheckResult {
+    const ID: &str = "boot-disk-space";
+    let skip = |message: &str| CheckResult::new(ID, GROUP, CheckStatus::Skip, message, "");
+    let Some(boot_dev) = boot_dev else {
+        return skip("/boot not found");
+    };
+    let Some(root_dev) = root_dev else {
+        return skip("Could not stat root filesystem");
+    };
+    if boot_dev == root_dev {
+        return skip("/boot is on the root filesystem");
+    }
+    let Some(free_bytes) = free_bytes else {
+        return skip("Could not stat /boot filesystem");
+    };
+    let message = format!("Boot partition has {} MB free", free_bytes / MIB);
+    match boot_status(free_bytes, t) {
+        CheckStatus::Ok => CheckResult::new(ID, GROUP, CheckStatus::Ok, message, ""),
+        status => CheckResult::problem(ID, GROUP, status, message, "", EXPLAIN_BOOT_LOW),
+    }
+}
+
+fn run_boot(results: &mut Vec<CheckResult>, t: &Thresholds) {
+    let boot_dev = device_of("/boot");
+    let root_dev = device_of("/");
+    // Only look at free space when /boot is its own filesystem.
+    let free = match (boot_dev, root_dev) {
+        (Some(b), Some(r)) if b != r => statvfs_free_bytes("/boot"),
+        _ => None,
+    };
+    results.push(boot_result(root_dev, boot_dev, free, t));
 }
 
 fn run_tmp(results: &mut Vec<CheckResult>) {
@@ -446,7 +525,80 @@ mod tests {
     }
 
     #[test]
-    fn run_emits_five_system_checks() {
+    fn boot_status_uses_thresholds() {
+        let t = Thresholds::default(); // warn 300 MB, fail 100 MB
+        assert_eq!(boot_status(99 * MIB, &t), CheckStatus::Fail);
+        assert_eq!(boot_status(100 * MIB, &t), CheckStatus::Warn);
+        assert_eq!(boot_status(299 * MIB, &t), CheckStatus::Warn);
+        assert_eq!(boot_status(300 * MIB, &t), CheckStatus::Ok);
+        let t = Thresholds {
+            boot_warn_mb: 0,
+            boot_fail_mb: 0,
+            ..t
+        };
+        assert_eq!(boot_status(0, &t), CheckStatus::Ok); // 0 disables both
+    }
+
+    #[test]
+    fn huge_boot_threshold_does_not_overflow() {
+        let t = Thresholds {
+            boot_warn_mb: u64::MAX,
+            boot_fail_mb: u64::MAX,
+            ..Thresholds::default()
+        };
+        assert_eq!(boot_status(500 * GIB, &t), CheckStatus::Fail);
+    }
+
+    #[test]
+    fn boot_results_for_a_separate_partition() {
+        let t = Thresholds::default();
+        let ok = boot_result(Some(1), Some(2), Some(812 * MIB + 5), &t);
+        assert_eq!(ok.id, "boot-disk-space");
+        assert_eq!(ok.group, "System");
+        assert_eq!((ok.status, ok.explain), (CheckStatus::Ok, ""));
+        assert_eq!(ok.message, "Boot partition has 812 MB free");
+        let warn = boot_result(Some(1), Some(2), Some(150 * MIB), &t);
+        let fail = boot_result(Some(1), Some(2), Some(20 * MIB), &t);
+        assert_eq!(warn.status, CheckStatus::Warn);
+        assert_eq!(warn.message, "Boot partition has 150 MB free");
+        assert_eq!(fail.status, CheckStatus::Fail);
+        assert_eq!(fail.message, "Boot partition has 20 MB free");
+        // One text per situation, whatever the severity.
+        assert_eq!(warn.explain, fail.explain);
+        assert!(warn.explain.contains("mkinitcpio"), "{}", warn.explain);
+        assert!(warn.explain.is_ascii());
+    }
+
+    #[test]
+    fn boot_skips_when_not_separate_or_unknown() {
+        let t = Thresholds::default();
+        let tiny = Some(0);
+        let same = boot_result(Some(7), Some(7), tiny, &t);
+        assert_eq!(same.status, CheckStatus::Skip);
+        assert_eq!(same.message, "/boot is on the root filesystem");
+        let missing = boot_result(Some(7), None, tiny, &t);
+        assert_eq!(missing.status, CheckStatus::Skip);
+        assert_eq!(missing.message, "/boot not found");
+        let no_root = boot_result(None, Some(7), tiny, &t);
+        assert_eq!(no_root.status, CheckStatus::Skip);
+        let no_vfs = boot_result(Some(1), Some(2), None, &t);
+        assert_eq!(no_vfs.status, CheckStatus::Skip);
+        assert_eq!(no_vfs.message, "Could not stat /boot filesystem");
+        for r in [&same, &missing, &no_root, &no_vfs] {
+            assert_eq!(r.explain, "");
+        }
+    }
+
+    #[test]
+    fn device_of_tells_filesystems_apart() {
+        assert!(device_of("/").is_some());
+        assert_eq!(device_of("/nonexistent/osdoctor-boot"), None);
+        assert_eq!(device_of("/proc/self"), device_of("/proc"));
+        assert_ne!(device_of("/proc"), device_of("/"));
+    }
+
+    #[test]
+    fn run_emits_six_system_checks() {
         let mut results = Vec::new();
         run(&mut results, &Config::default());
         let ids: Vec<&str> = results.iter().map(|r| r.id).collect();
@@ -456,6 +608,7 @@ mod tests {
                 "kernel-version",
                 "kernel-modules-match",
                 "root-disk-space",
+                "boot-disk-space",
                 "tmp-writable",
                 "memory-info"
             ]
