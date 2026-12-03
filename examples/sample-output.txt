@@ -1,6 +1,7 @@
 System
   ✓ Kernel detected: 7.0.9-arch2-1
       Linux 7.0.9-arch2-1 #1 SMP PREEMPT_DYNAMIC Fri, 22 May 2026 19:25:09 +0000
+  ✓ Kernel modules match running kernel
   ✓ Root filesystem has 403 GB free
   ✓ /tmp is writable
   ✓ Memory: 26792 MB available of 31956 MB
@@ -22,4 +23,4 @@ Desktop
 
 Summary
   Status: FAIL
-  Checks: 11 ok, 1 warning, 1 failure
+  Checks: 12 ok, 1 warning, 1 failure

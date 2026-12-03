@@ -13,6 +13,13 @@ pub fn sample_results() -> Vec<CheckResult> {
             "Linux 7.0.9-arch2-1 #1 SMP PREEMPT_DYNAMIC Fri, 22 May 2026 19:25:09 +0000",
         ),
         CheckResult::new(
+            "kernel-modules-match",
+            "System",
+            Ok,
+            "Kernel modules match running kernel",
+            "",
+        ),
+        CheckResult::new(
             "root-disk-space",
             "System",
             Ok,

@@ -294,7 +294,7 @@ mod tests {
             "{e}"
         );
         assert!(
-            e.contains("known checks: kernel-version, root-disk-space"),
+            e.contains("known checks: kernel-version, kernel-modules-match, root-disk-space"),
             "{e}"
         );
     }

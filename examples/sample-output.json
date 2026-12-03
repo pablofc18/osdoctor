@@ -1,7 +1,7 @@
 {
   "status": "fail",
   "summary": {
-    "ok": 11,
+    "ok": 12,
     "warn": 1,
     "fail": 1,
     "skip": 0
@@ -15,6 +15,11 @@
           "status": "ok",
           "message": "Kernel detected: 7.0.9-arch2-1",
           "detail": "Linux 7.0.9-arch2-1 #1 SMP PREEMPT_DYNAMIC Fri, 22 May 2026 19:25:09 +0000"
+        },
+        {
+          "id": "kernel-modules-match",
+          "status": "ok",
+          "message": "Kernel modules match running kernel"
         },
         {
           "id": "root-disk-space",
