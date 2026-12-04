@@ -149,9 +149,21 @@ mod tests {
 
     const SHORT: Duration = Duration::from_millis(200);
 
+    /// Whether `pid` is still running. A zombie counts as dead: an orphaned
+    /// grandchild is reaped by init, and where init never reaps (a container
+    /// whose PID 1 is `tail -f /dev/null`, as in CI) it stays a zombie forever.
     fn alive(pid: i32) -> bool {
         // SAFETY: signal 0 only checks that the process exists.
-        unsafe { libc::kill(pid, 0) == 0 }
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            return false;
+        }
+        // /proc/PID/stat is "pid (comm) STATE ..."; comm may hold spaces or
+        // parens, so the state is the first field after the last ')'.
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+        let state = stat
+            .rsplit_once(')')
+            .and_then(|(_, rest)| rest.trim_start().chars().next());
+        !matches!(state, None | Some('Z'))
     }
 
     #[test]
@@ -225,7 +237,7 @@ mod tests {
             .trim()
             .parse()
             .unwrap();
-        // The grandchild is reparented to init, which reaps it shortly after.
+        // The killed grandchild is reparented to init; see `alive` on zombies.
         let gone = (0..100).any(|_| {
             std::thread::sleep(Duration::from_millis(10));
             !alive(pid)
