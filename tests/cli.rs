@@ -344,3 +344,38 @@ fn explain_is_ignored_by_help_and_version() {
         assert_eq!(out.status.code(), Some(0), "{cmd}");
     }
 }
+
+/// A hung systemctl (stuck D-Bus, ...) must not hang the scan: the call is
+/// killed after the subprocess time limit and reported as a warning. The
+/// libsystemd build asks sd-bus first and never runs systemctl here.
+#[cfg(not(feature = "libsystemd"))]
+#[test]
+fn hung_systemctl_times_out_instead_of_hanging() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let bin_dir = TempDir::new();
+    let fake = bin_dir.join("systemctl");
+    std::fs::write(&fake, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin_dir.display());
+
+    let (home, file) = config_home_with("[checks]\nfailed-user-services = \"off\"\n");
+    let start = Instant::now();
+    let out = bin_in(&home)
+        .env("PATH", path)
+        .args(["services", "--json", "--config"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let elapsed = start.elapsed();
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
+    assert!(s.contains("\"failed-system-services\""), "{s}");
+    assert!(
+        s.contains("Could not check system services: systemctl did not respond within 5s"),
+        "{s}"
+    );
+    assert!(s.contains("\"status\": \"warn\""), "{s}");
+    assert_eq!(out.status.code(), Some(1), "{s}");
+}
