@@ -9,7 +9,7 @@
 
 use crate::config::Config;
 use crate::model::{CheckResult, CheckStatus};
-use crate::util::exec::run_capture;
+use crate::util::exec::{run_capture, Exit, DEFAULT_TIMEOUT};
 use crate::util::fs::{file_exists, file_readable, is_executable_in_path};
 use crate::util::strings::Detail;
 use std::path::Path;
@@ -84,10 +84,20 @@ anymore. Review the list before removing any: some may be tools you use directly
 /// Turn a `pacman -Qdtq` result into a Query. pacman exits 0 and lists the
 /// orphans, or exits 1 silently when there are none. Any other outcome (a
 /// non-zero exit with an error on stderr, another exit code, or no exit code)
-/// is a failure, not "no orphans".
-fn classify(code: Option<i32>, stdout: &str, stderr: &str) -> Query {
-    let clean_none = code == Some(1) && stdout.trim().is_empty() && stderr.trim().is_empty();
-    if code != Some(0) && !clean_none {
+/// is a failure, not "no orphans", and so is a timeout.
+fn classify(exit: Exit, stdout: &str, stderr: &str) -> Query {
+    if exit == Exit::TimedOut {
+        return Query {
+            status: QueryStatus::Failed,
+            count: 0,
+            detail: format!(
+                "pacman -Qdtq did not finish within {}s",
+                DEFAULT_TIMEOUT.as_secs()
+            ),
+        };
+    }
+    let clean_none = exit == Exit::Code(1) && stdout.trim().is_empty() && stderr.trim().is_empty();
+    if exit != Exit::Code(0) && !clean_none {
         // Prefer pacman's "error: ..." line over any preceding warnings.
         let mut lines = stderr.lines().map(str::trim).filter(|l| !l.is_empty());
         let reason = lines
@@ -95,9 +105,9 @@ fn classify(code: Option<i32>, stdout: &str, stderr: &str) -> Query {
             .find(|l| l.starts_with("error:"))
             .or_else(|| lines.next())
             .map(str::to_string)
-            .unwrap_or_else(|| match code {
-                Some(c) => format!("pacman -Qdtq exited with status {c}"),
-                None => "pacman -Qdtq was terminated".to_string(),
+            .unwrap_or_else(|| match exit {
+                Exit::Code(c) => format!("pacman -Qdtq exited with status {c}"),
+                _ => "pacman -Qdtq was terminated".to_string(),
             });
         return Query {
             status: QueryStatus::Failed,
@@ -127,7 +137,7 @@ fn query_pacman() -> Query {
         };
     }
     let c = run_capture("pacman", &["-Qdtq"]);
-    classify(c.code, &c.stdout, &c.stderr)
+    classify(c.exit, &c.stdout, &c.stderr)
 }
 
 /// Enumerate orphans, preferring libalpm when compiled in. An Ok result is
@@ -565,24 +575,30 @@ mod tests {
     #[test]
     fn classify_pacman_outcomes() {
         // Orphans listed (exit 0).
-        let q = classify(Some(0), "a\n\nb\n", "");
+        let q = classify(Exit::Code(0), "a\n\nb\n", "");
         assert_eq!(
             (q.status, q.count, q.detail.as_str()),
             (QueryStatus::Ok, 2, "a, b")
         );
 
         // No orphans: pacman exits 1 without output.
-        let q = classify(Some(1), "", "");
+        let q = classify(Exit::Code(1), "", "");
         assert_eq!((q.status, q.count), (QueryStatus::Ok, 0));
 
         // Failures are not "no orphans".
-        let q = classify(Some(1), "", "warning: x\nerror: database broken\n");
+        let q = classify(Exit::Code(1), "", "warning: x\nerror: database broken\n");
         assert_eq!(q.status, QueryStatus::Failed);
         assert_eq!(q.detail, "error: database broken");
-        let q = classify(Some(2), "", "");
+        let q = classify(Exit::Code(2), "", "");
         assert_eq!(q.status, QueryStatus::Failed);
         assert_eq!(q.detail, "pacman -Qdtq exited with status 2");
-        let q = classify(None, "", "");
+        let q = classify(Exit::Signaled, "", "");
         assert_eq!(q.status, QueryStatus::Failed);
+        assert_eq!(q.detail, "pacman -Qdtq was terminated");
+
+        // A hung pacman is reported, not mistaken for "no orphans".
+        let q = classify(Exit::TimedOut, "", "");
+        assert_eq!(q.status, QueryStatus::Failed);
+        assert_eq!(q.detail, "pacman -Qdtq did not finish within 5s");
     }
 }

@@ -9,7 +9,7 @@
 
 use crate::config::Config;
 use crate::model::{CheckResult, CheckStatus};
-use crate::util::exec::run_capture;
+use crate::util::exec::{run_capture, Exit, DEFAULT_TIMEOUT};
 use crate::util::fs::is_executable_in_path;
 use crate::util::strings::Detail;
 
@@ -27,6 +27,8 @@ pub enum QueryStatus {
     Ok,
     NoSession,
     Unavailable,
+    /// systemctl did not answer within the subprocess time limit.
+    TimedOut,
 }
 
 pub struct Query {
@@ -94,6 +96,21 @@ why it failed."
                 "",
             ));
         }
+        QueryStatus::TimedOut => {
+            results.push(CheckResult::problem(
+                id,
+                GROUP,
+                CheckStatus::Warn,
+                format!(
+                    "Could not check {noun} services: systemctl did not respond within {}s",
+                    DEFAULT_TIMEOUT.as_secs()
+                ),
+                "",
+                "systemctl hung while asking systemd for failed units and was stopped. systemd or \
+the D-Bus message bus is not responding, often because the system is overloaded or a bus \
+daemon is stuck. systemctl status dbus and the journal show more.",
+            ));
+        }
     }
 }
 
@@ -113,14 +130,21 @@ fn count_units(out: &str) -> (i32, String) {
     (count, detail.into_string())
 }
 
-/// Turn a systemctl (stdout, exit code) into a Query. A non-zero (or absent)
-/// exit means the manager could not be queried: for the user scope there is no
+/// Turn a systemctl (stdout, exit) into a Query. A timeout is its own status. A
+/// non-zero (or absent) exit means the manager could not be queried: for the user scope there is no
 /// user session, for the system scope no reachable system bus. Both map to
 /// NoSession (a Skip) rather than a false "no failed services" OK. `systemctl
 /// --failed` exits 0 even when units have failed, so a clean exit is parsed for
 /// the unit list.
-fn classify(code: Option<i32>, out: &str) -> Query {
-    if code != Some(0) {
+fn classify(exit: Exit, out: &str) -> Query {
+    if exit == Exit::TimedOut {
+        return Query {
+            status: QueryStatus::TimedOut,
+            count: 0,
+            detail: String::new(),
+        };
+    }
+    if exit != Exit::Code(0) {
         return Query {
             status: QueryStatus::NoSession,
             count: 0,
@@ -148,7 +172,7 @@ fn query_systemctl(scope: Scope) -> Query {
         Scope::User => &["--user", "--failed", "--no-legend", "--plain"],
     };
     let c = run_capture("systemctl", args);
-    classify(c.code, &c.stdout)
+    classify(c.exit, &c.stdout)
 }
 
 /// Query one scope, preferring sd-bus when compiled in. Ok and NoSession are
@@ -343,17 +367,48 @@ mod tests {
         // (no user session, or no reachable system bus). Either is a Skip, not
         // a false "no failed services" OK - including the system scope, which
         // previously ignored the exit code.
-        let q = classify(Some(1), "");
+        let q = classify(Exit::Code(1), "");
         assert_eq!(q.status, QueryStatus::NoSession);
         assert_eq!(q.count, 0);
 
-        let q = classify(None, "");
+        let q = classify(Exit::Signaled, "");
+        assert_eq!(q.status, QueryStatus::NoSession);
+        let q = classify(Exit::SpawnFailed, "");
         assert_eq!(q.status, QueryStatus::NoSession);
     }
 
     #[test]
+    fn classify_timeout_is_its_own_status() {
+        let q = classify(Exit::TimedOut, "");
+        assert_eq!(q.status, QueryStatus::TimedOut);
+        assert_eq!(q.count, 0);
+    }
+
+    #[test]
+    fn emit_timeout_is_an_explained_warning() {
+        for (scope, noun) in [(Scope::System, "system"), (Scope::User, "user")] {
+            let mut r = Vec::new();
+            emit(
+                &mut r,
+                scope,
+                &Query {
+                    status: QueryStatus::TimedOut,
+                    count: 0,
+                    detail: String::new(),
+                },
+            );
+            assert_eq!(last(&r).status, CheckStatus::Warn);
+            assert_eq!(
+                last(&r).message,
+                format!("Could not check {noun} services: systemctl did not respond within 5s")
+            );
+            assert!(last(&r).explain.contains("D-Bus"), "{}", last(&r).explain);
+        }
+    }
+
+    #[test]
     fn classify_zero_exit_counts_units() {
-        let q = classify(Some(0), "a.service loaded failed\nb.service x y\n");
+        let q = classify(Exit::Code(0), "a.service loaded failed\nb.service x y\n");
         assert_eq!(q.status, QueryStatus::Ok);
         assert_eq!(q.count, 2);
         assert_eq!(q.detail, "a.service, b.service");
