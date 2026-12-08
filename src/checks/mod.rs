@@ -28,21 +28,55 @@ const fn info(id: &'static str, group: &'static str, description: &'static str) 
     }
 }
 
-/// Every check, in report order.
+/// Every check, in report order. Kept one argument per line by hand, so
+/// rustfmt does not collapse the short entries.
+#[rustfmt::skip]
 pub const CHECKS: [CheckInfo; 17] = [
-    info("kernel-version", "System", "Running kernel release"),
+    info(
+        "kernel-version",
+        "System",
+        "Running kernel release",
+    ),
     info(
         "kernel-modules-match",
         "System",
         "Modules exist for the running kernel",
     ),
-    info("root-disk-space", "System", "Free space on /"),
-    info("boot-disk-space", "System", "Free space on /boot"),
-    info("tmp-writable", "System", "/tmp is writable"),
-    info("memory-info", "System", "Available memory"),
-    info("failed-system-services", "Services", "Failed system units"),
-    info("failed-user-services", "Services", "Failed user units"),
-    info("pacman-lock", "Packages", "pacman database is not locked"),
+    info(
+        "root-disk-space",
+        "System",
+        "Free space on /",
+    ),
+    info(
+        "boot-disk-space",
+        "System",
+        "Free space on /boot",
+    ),
+    info(
+        "tmp-writable",
+        "System",
+        "/tmp is writable",
+    ),
+    info(
+        "memory-info",
+        "System",
+        "Available memory",
+    ),
+    info(
+        "failed-system-services",
+        "Services",
+        "Failed system units",
+    ),
+    info(
+        "failed-user-services",
+        "Services",
+        "Failed user units",
+    ),
+    info(
+        "pacman-lock",
+        "Packages",
+        "pacman database is not locked",
+    ),
     info(
         "pacman-log",
         "Packages",
@@ -63,7 +97,11 @@ pub const CHECKS: [CheckInfo; 17] = [
         "Desktop",
         "Session is running on Wayland",
     ),
-    info("hyprland-socket", "Desktop", "Hyprland IPC socket exists"),
+    info(
+        "hyprland-socket",
+        "Desktop",
+        "Hyprland IPC socket exists",
+    ),
     info(
         "hyprland-config-errors",
         "Desktop",
