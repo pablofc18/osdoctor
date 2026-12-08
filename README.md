@@ -79,6 +79,8 @@ Output is colorized when writing to a terminal, and plain when piped or when
 
 ### Checks
 
+`osdoctor checks` prints this list from the binary itself.
+
 | Group    | ID                        | What it checks                                                        |
 |----------|---------------------------|-----------------------------------------------------------------------|
 | System   | `kernel-version`          | Kernel release via `uname(2)`                                         |
@@ -167,10 +169,20 @@ osdoctor system              # only system checks
 osdoctor services            # only service checks
 osdoctor packages            # only package checks
 osdoctor desktop             # only desktop/session checks
+osdoctor checks              # list every check ID with its group and description
+osdoctor scan --only ID,ID   # run only these checks
 osdoctor scan --config PATH  # read configuration from PATH
 osdoctor version
 osdoctor help
 ```
+
+`--only` takes a comma-separated list of check IDs and may be repeated. It
+combines with every other option: a check the config turns `off` stays off,
+and the modes, `--strict`, `--explain` and `--json` apply to the checks that
+run. An unknown or empty ID is a usage error (exit 3), and so is an ID from
+another group than the command runs (`osdoctor system --only waybar-scripts`).
+`osdoctor checks --json` prints the list as
+`{"checks": [{"id": ..., "group": ..., "description": ...}]}`.
 
 With `--explain`, each warning and failure gets a `?` line with a fixed
 explanation (wrapped at 80 columns):
@@ -218,7 +230,8 @@ Rules:
   checks. A threshold of `0` disables that level, and a fail limit must not
   exceed its warn limit. The boot limits only apply when `/boot` is a separate
   filesystem.
-- `[checks]` maps a check ID (see [Checks](#checks)) to a mode. `warn` and
+- `[checks]` maps a check ID (see [Checks](#checks), or run `osdoctor checks`)
+  to a mode. `warn` and
   `fail` only affect results that are already WARN or FAIL; OK and SKIP rows are
   never changed. `off` hides the check and skips running it.
 - A missing default config file means defaults. A missing `--config` file, a
@@ -226,7 +239,7 @@ Rules:
   `osdoctor: <message>` on stderr and exit code 3, with nothing on stdout.
 - `--strict` is applied after the modes, so `warn` rows still fail under it.
 - `--config /dev/null` forces the defaults even if a default config file exists.
-- `help` and `version` never read the config.
+- `help`, `version` and `checks` never read the config.
 
 ---
 

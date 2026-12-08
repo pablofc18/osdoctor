@@ -35,6 +35,13 @@ Run only the package checks (pacman lock, log, orphans, pending
 Run only the desktop checks (Wayland session, Hyprland socket, Hyprland
 config errors, Hyprland bind commands, Waybar scripts).
 .TP
+.B checks
+List every check ID with its group and a one-line description, in report
+order. With
+.B \-\-json
+the list is printed as a JSON document. Does not read the configuration, so
+it works even when the config file is invalid.
+.TP
 .B version
 Print the version and exit.
 .TP
@@ -58,6 +65,18 @@ read-only. Without this option the output is unchanged.
 .B \-\-strict
 Treat warnings as failures for the purpose of the exit code. The displayed
 status labels are unchanged.
+.TP
+.BI \-\-only " ID" [, ID ...]
+Run only the named checks. Takes a comma-separated list of check IDs (see
+.BR "osdoctor checks" )
+and may be given more than once. A check turned
+.B off
+in the configuration stays off, and the configured modes,
+.B \-\-strict
+and
+.B \-\-explain
+still apply. An unknown or empty ID, or an ID outside the group the command
+runs, is a usage error.
 .TP
 .BI \-\-config " PATH"
 Read configuration from
@@ -137,9 +156,10 @@ file, a syntax error, an unknown key or check ID, or a bad value) is reported
 as
 .RI \(lq "osdoctor: message" \(rq
 on standard error and exits with status 3. The
-.B help
-and
+.BR help ,
 .B version
+and
+.B checks
 commands never read the configuration.
 .SH "CHECK STATUS LEVELS"
 Each check reports one of:
@@ -218,6 +238,12 @@ Machine-readable output:
 .TP
 Only the desktop checks, failing on warnings:
 .B osdoctor desktop \-\-strict
+.TP
+List the check IDs:
+.B osdoctor checks
+.TP
+Run two checks, with explanations:
+.B osdoctor scan \-\-only tmp\-writable,memory\-info \-\-explain
 .SH AUTHOR
 Written by pablofc18.
 .SH "REPORTING BUGS"

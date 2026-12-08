@@ -1,6 +1,7 @@
 //! Machine-readable JSON report. `render_json` builds
 //! the exact byte sequence; `print_json` writes it to stdout.
 
+use crate::checks::CheckInfo;
 use crate::model::{overall_status, summarize, CheckResult};
 use crate::util::strings::json_escape;
 
@@ -63,6 +64,29 @@ pub fn render_json(results: &[CheckResult], explain: bool) -> String {
     out
 }
 
+/// The `osdoctor checks --json` listing: a flat list in report order.
+pub fn render_checks_json(checks: &[CheckInfo]) -> String {
+    let items: Vec<String> = checks
+        .iter()
+        .map(|c| {
+            format!(
+                "    {{\n      \"id\": \"{}\",\n      \"group\": \"{}\",\n      \"description\": \"{}\"\n    }}",
+                json_escape(c.id),
+                json_escape(c.group),
+                json_escape(c.description)
+            )
+        })
+        .collect();
+    if items.is_empty() {
+        return "{\n  \"checks\": []\n}\n".to_string();
+    }
+    format!("{{\n  \"checks\": [\n{}\n  ]\n}}\n", items.join(",\n"))
+}
+
+pub fn print_checks_json(checks: &[CheckInfo]) -> std::io::Result<()> {
+    super::write_stdout(&render_checks_json(checks))
+}
+
 pub fn print_json(results: &[CheckResult], explain: bool) -> std::io::Result<()> {
     super::write_stdout(&render_json(results, explain))
 }
@@ -71,6 +95,27 @@ pub fn print_json(results: &[CheckResult], explain: bool) -> std::io::Result<()>
 mod tests {
     use super::*;
     use crate::model::{CheckResult, CheckStatus};
+
+    #[test]
+    fn checks_listing_json() {
+        let checks = [
+            CheckInfo {
+                id: "a",
+                group: "System",
+                description: "Says \"hi\"",
+            },
+            CheckInfo {
+                id: "b",
+                group: "Desktop",
+                description: "Two",
+            },
+        ];
+        assert_eq!(
+            render_checks_json(&checks),
+            "{\n  \"checks\": [\n    {\n      \"id\": \"a\",\n      \"group\": \"System\",\n      \"description\": \"Says \\\"hi\\\"\"\n    },\n    {\n      \"id\": \"b\",\n      \"group\": \"Desktop\",\n      \"description\": \"Two\"\n    }\n  ]\n}\n"
+        );
+        assert_eq!(render_checks_json(&[]), "{\n  \"checks\": []\n}\n");
+    }
 
     #[test]
     fn empty_results() {
