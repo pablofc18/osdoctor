@@ -112,7 +112,7 @@ pub fn expand_env_vars(input: &str) -> String {
 }
 
 /// Largest byte index <= `index` that is a char boundary of `s`.
-fn floor_char_boundary(s: &str, index: usize) -> usize {
+pub(crate) fn floor_char_boundary(s: &str, index: usize) -> usize {
     if index >= s.len() {
         return s.len();
     }

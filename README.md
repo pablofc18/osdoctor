@@ -46,12 +46,13 @@ Packages
 Desktop
   ✓ Wayland session detected
   ✓ Hyprland socket detected
+  ✓ No Hyprland config errors
   ! Hyprland bind references missing command: ghostty
   ✗ Waybar config references missing script: ~/.config/waybar/scripts/battery
 
 Summary
   Status: FAIL
-  Checks: 14 ok, 1 warning, 1 failure
+  Checks: 15 ok, 1 warning, 1 failure
 ```
 
 Output is colorized when writing to a terminal, and plain when piped or when
@@ -94,6 +95,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | Packages | `pacnew-files`            | `*.pacnew` / `*.pacsave` files under `/etc` (WARN = configs awaiting review; unreadable directories are skipped; SKIP without pacman) |
 | Desktop  | `wayland-session`         | `XDG_SESSION_TYPE=wayland`                                            |
 | Desktop  | `hyprland-socket`         | Hyprland IPC socket exists (SKIP when not running Hyprland)          |
+| Desktop  | `hyprland-config-errors`  | `hyprctl configerrors` reports no errors (FAIL lists them; SKIP when Hyprland or `hyprctl` is not available) |
 | Desktop  | `hyprland-binds`          | The program of each `exec` bind resolves to an executable (follows `source =` includes, expands `$variables`) |
 | Desktop  | `waybar-scripts`          | Local scripts run by Waybar command fields (`exec`, `exec-*`, `on-*`) exist |
 

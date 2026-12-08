@@ -85,6 +85,13 @@ pub fn sample_results() -> Vec<CheckResult> {
             "Hyprland socket detected",
             "",
         ),
+        CheckResult::new(
+            "hyprland-config-errors",
+            "Desktop",
+            Ok,
+            "No Hyprland config errors",
+            "",
+        ),
         CheckResult::problem(
             "hyprland-binds",
             "Desktop",

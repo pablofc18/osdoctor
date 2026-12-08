@@ -379,3 +379,91 @@ fn hung_systemctl_times_out_instead_of_hanging() {
     assert!(s.contains("\"status\": \"warn\""), "{s}");
     assert_eq!(out.status.code(), Some(1), "{s}");
 }
+
+/// Desktop checks other than hyprland-config-errors, turned off so the
+/// result does not depend on the host's session or configs.
+const ONLY_CONFIG_ERRORS: &str = "[checks]\nwayland-session = \"off\"\nhyprland-socket = \"off\"\nhyprland-binds = \"off\"\nwaybar-scripts = \"off\"\n";
+
+/// Run `osdoctor desktop --json` with a fake `hyprctl` whose body is
+/// `script`, under a Hyprland instance signature. Returns the output and how
+/// long the run took.
+fn desktop_with_fake_hyprctl(script: &str) -> (std::process::Output, std::time::Duration) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin_dir = TempDir::new();
+    let fake = bin_dir.join("hyprctl");
+    std::fs::write(&fake, format!("#!/bin/sh\n{script}\n")).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin_dir.display());
+
+    let (home, file) = config_home_with(ONLY_CONFIG_ERRORS);
+    let start = std::time::Instant::now();
+    let out = bin_in(&home)
+        .env("PATH", path)
+        .env("HYPRLAND_INSTANCE_SIGNATURE", "osd_test_sig")
+        .args(["desktop", "--json", "--config"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    (out, start.elapsed())
+}
+
+#[test]
+fn hyprland_config_errors_are_a_failure() {
+    let (out, _) = desktop_with_fake_hyprctl(
+        "[ \"$*\" = configerrors ] || exit 9\n\
+         echo 'Config error in file /h/a.conf at line 3: bad'\n\
+         echo 'Config error in file /h/b.conf at line 9: worse'",
+    );
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(s.contains("\"hyprland-config-errors\""), "{s}");
+    assert!(s.contains("\"status\": \"fail\""), "{s}");
+    assert!(s.contains("Hyprland config has 2 errors"), "{s}");
+    assert!(
+        s.contains("at line 3: bad\\nConfig error in file /h/b.conf at line 9: worse"),
+        "{s}"
+    );
+    assert_eq!(out.status.code(), Some(2), "{s}");
+}
+
+#[test]
+fn clean_hyprland_config_is_ok() {
+    let (out, _) = desktop_with_fake_hyprctl("printf '\\n\\n'");
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(s.contains("No Hyprland config errors"), "{s}");
+    assert_eq!(out.status.code(), Some(0), "{s}");
+}
+
+/// A frozen compositor must not hang the scan.
+#[test]
+fn hung_hyprctl_times_out_instead_of_hanging() {
+    let (out, elapsed) = desktop_with_fake_hyprctl("exec sleep 60");
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        elapsed < std::time::Duration::from_secs(10),
+        "took {elapsed:?}"
+    );
+    assert!(
+        s.contains("Could not check Hyprland config: hyprctl did not respond within 5s"),
+        "{s}"
+    );
+    assert_eq!(out.status.code(), Some(1), "{s}");
+}
+
+#[test]
+fn hyprland_config_errors_skip_outside_hyprland() {
+    let (home, file) = config_home_with(ONLY_CONFIG_ERRORS);
+    let out = bin_in(&home)
+        .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+        .args(["desktop", "--json", "--config"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        s.contains("Hyprland config errors not checked (Hyprland not running)"),
+        "{s}"
+    );
+    assert!(s.contains("\"status\": \"skip\""), "{s}");
+    assert_eq!(out.status.code(), Some(0), "{s}");
+}

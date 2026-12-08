@@ -20,9 +20,10 @@ Packages
 Desktop
   ✓ Wayland session detected
   ✓ Hyprland socket detected
+  ✓ No Hyprland config errors
   ! Hyprland bind references missing command: ghostty
   ✗ Waybar config references missing script: ~/.config/waybar/scripts/battery
 
 Summary
   Status: FAIL
-  Checks: 14 ok, 1 warning, 1 failure
+  Checks: 15 ok, 1 warning, 1 failure
