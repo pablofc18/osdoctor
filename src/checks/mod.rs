@@ -13,7 +13,7 @@ use crate::config::Config;
 use crate::model::CheckResult;
 
 /// Every check ID, in report order.
-pub const CHECK_IDS: [&str; 16] = [
+pub const CHECK_IDS: [&str; 17] = [
     "kernel-version",
     "kernel-modules-match",
     "root-disk-space",
@@ -28,6 +28,7 @@ pub const CHECK_IDS: [&str; 16] = [
     "pacnew-files",
     "wayland-session",
     "hyprland-socket",
+    "hyprland-config-errors",
     "hyprland-binds",
     "waybar-scripts",
 ];

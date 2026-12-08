@@ -1,7 +1,7 @@
 {
   "status": "fail",
   "summary": {
-    "ok": 14,
+    "ok": 15,
     "warn": 1,
     "fail": 1,
     "skip": 0
@@ -95,6 +95,11 @@
           "id": "hyprland-socket",
           "status": "ok",
           "message": "Hyprland socket detected"
+        },
+        {
+          "id": "hyprland-config-errors",
+          "status": "ok",
+          "message": "No Hyprland config errors"
         },
         {
           "id": "hyprland-binds",

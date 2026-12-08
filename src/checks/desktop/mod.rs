@@ -1,14 +1,22 @@
-//! Desktop checks: Wayland session, Hyprland socket, Hyprland binds (hypr),
-//! and Waybar scripts (waybar).
+//! Desktop checks: Wayland session, Hyprland socket, Hyprland config errors,
+//! Hyprland binds (hypr), and Waybar scripts (waybar).
 
 pub(crate) mod hypr;
 pub(crate) mod waybar;
 
 use crate::config::Config;
 use crate::model::{CheckResult, CheckStatus};
-use crate::util::fs::file_exists;
+use crate::util::exec::{run_capture, Exit, DEFAULT_TIMEOUT};
+use crate::util::fs::{file_exists, is_executable_in_path};
+use crate::util::strings::floor_char_boundary;
 
 const GROUP: &str = "Desktop";
+
+/// Upper bound, in bytes, on the detail of the config-errors check.
+const DETAIL_CAP: usize = 1024;
+
+/// How many Hyprland config errors the detail lists before summarizing.
+const MAX_LISTED_ERRORS: usize = 10;
 
 fn check_wayland(results: &mut Vec<CheckResult>) {
     match std::env::var("XDG_SESSION_TYPE") {
@@ -97,12 +105,121 @@ and left the variable behind, or this shell belongs to another user or Hyprland 
     }
 }
 
+const CONFIG_ERRORS: &str = "hyprland-config-errors";
+
+fn check_hyprland_config_errors(results: &mut Vec<CheckResult>) {
+    let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").unwrap_or_default();
+    if sig.is_empty() {
+        results.push(CheckResult::new(
+            CONFIG_ERRORS,
+            GROUP,
+            CheckStatus::Skip,
+            "Hyprland config errors not checked (Hyprland not running)",
+            "",
+        ));
+        return;
+    }
+    if !is_executable_in_path("hyprctl") {
+        results.push(CheckResult::new(
+            CONFIG_ERRORS,
+            GROUP,
+            CheckStatus::Skip,
+            "Hyprland config errors not checked (hyprctl not found)",
+            "",
+        ));
+        return;
+    }
+    let c = run_capture("hyprctl", &["configerrors"]);
+    results.push(classify_config_errors(c.exit, &c.stdout));
+}
+
+/// Turn the outcome of `hyprctl configerrors` into a result. Hyprland prints
+/// one error per line, and only blank lines when the config is clean.
+fn classify_config_errors(exit: Exit, stdout: &str) -> CheckResult {
+    match exit {
+        Exit::Code(0) => {}
+        Exit::TimedOut => {
+            return CheckResult::problem(
+                CONFIG_ERRORS,
+                GROUP,
+                CheckStatus::Warn,
+                format!(
+                    "Could not check Hyprland config: hyprctl did not respond within {}s",
+                    DEFAULT_TIMEOUT.as_secs()
+                ),
+                "",
+                "hyprctl was started but Hyprland did not answer it in time, so its config \
+errors could not be read. The compositor may be frozen or busy, or something is holding its IPC \
+socket; if the desktop still responds, run 'hyprctl configerrors' yourself to see the errors.",
+            );
+        }
+        // The stale or foreign socket case is already reported by
+        // hyprland-socket, so it is not reported a second time here.
+        _ => {
+            return CheckResult::new(
+                CONFIG_ERRORS,
+                GROUP,
+                CheckStatus::Skip,
+                "Hyprland config errors not checked (hyprctl could not reach Hyprland)",
+                "",
+            );
+        }
+    }
+
+    let errors: Vec<&str> = stdout
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if errors.is_empty() {
+        return CheckResult::new(
+            CONFIG_ERRORS,
+            GROUP,
+            CheckStatus::Ok,
+            "No Hyprland config errors",
+            "",
+        );
+    }
+
+    let n = errors.len();
+    let noun = if n == 1 { "error" } else { "errors" };
+    CheckResult::problem(
+        CONFIG_ERRORS,
+        GROUP,
+        CheckStatus::Fail,
+        format!("Hyprland config has {n} {noun}"),
+        error_detail(&errors),
+        "Hyprland found errors while parsing its config. Each failing line is ignored, so the \
+settings, binds or rules it defines are not in effect, and Hyprland shows a red error banner \
+until they are fixed. Correct each file at the reported line, then run 'hyprctl reload' or \
+save the file again to clear the errors.",
+    )
+}
+
+/// One error per line, at most [`MAX_LISTED_ERRORS`] of them, the whole text
+/// bounded by [`DETAIL_CAP`] bytes.
+fn error_detail(errors: &[&str]) -> String {
+    let mut lines: Vec<String> = errors
+        .iter()
+        .take(MAX_LISTED_ERRORS)
+        .map(|e| e.to_string())
+        .collect();
+    if errors.len() > MAX_LISTED_ERRORS {
+        lines.push(format!("... and {} more", errors.len() - MAX_LISTED_ERRORS));
+    }
+    let detail = lines.join("\n");
+    detail[..floor_char_boundary(&detail, DETAIL_CAP)].to_string()
+}
+
 pub fn run(results: &mut Vec<CheckResult>, cfg: &Config) {
     if cfg.enabled("wayland-session") {
         check_wayland(results);
     }
     if cfg.enabled("hyprland-socket") {
         check_hyprland_socket(results);
+    }
+    if cfg.enabled("hyprland-config-errors") {
+        check_hyprland_config_errors(results);
     }
     if cfg.enabled("hyprland-binds") {
         hypr::check_binds(results);
@@ -192,5 +309,95 @@ mod tests {
         );
         assert_ne!(no_runtime.explain, missing.explain);
         assert!(!missing.explain.is_empty());
+    }
+
+    fn errors_with(exit: Exit, stdout: &str) -> CheckResult {
+        classify_config_errors(exit, stdout)
+    }
+
+    #[test]
+    fn blank_configerrors_output_is_ok() {
+        // What Hyprland prints when the config is clean: empty lines.
+        let r = errors_with(Exit::Code(0), "\n\n");
+        assert_eq!(r.id, "hyprland-config-errors");
+        assert_eq!(r.status, CheckStatus::Ok);
+        assert_eq!(r.message, "No Hyprland config errors");
+        assert_eq!(r.detail, "");
+    }
+
+    #[test]
+    fn each_error_line_is_listed() {
+        let out = "Config error in file /h/a.conf at line 3: bad\n  \nConfig error in file /h/b.conf at line 9: worse  \n";
+        let r = errors_with(Exit::Code(0), out);
+        assert_eq!(r.status, CheckStatus::Fail);
+        assert_eq!(r.message, "Hyprland config has 2 errors");
+        assert_eq!(
+            r.detail,
+            "Config error in file /h/a.conf at line 3: bad\nConfig error in file /h/b.conf at line 9: worse"
+        );
+        assert!(!r.explain.is_empty());
+
+        let one = errors_with(Exit::Code(0), "oops\n");
+        assert_eq!(one.message, "Hyprland config has 1 error");
+    }
+
+    #[test]
+    fn long_error_lists_are_capped() {
+        let out: String = (1..=13).map(|i| format!("error {i}\n")).collect();
+        let r = errors_with(Exit::Code(0), &out);
+        assert_eq!(r.message, "Hyprland config has 13 errors");
+        let lines: Vec<&str> = r.detail.lines().collect();
+        assert_eq!(lines.len(), 11);
+        assert_eq!(lines[9], "error 10");
+        assert_eq!(lines[10], "... and 3 more");
+    }
+
+    #[test]
+    fn huge_error_lines_keep_detail_bounded() {
+        let out = format!("{}\n{}\n", "x".repeat(5000), "y".repeat(5000));
+        let r = errors_with(Exit::Code(0), &out);
+        assert_eq!(r.status, CheckStatus::Fail);
+        assert!(r.detail.len() <= DETAIL_CAP, "{}", r.detail.len());
+    }
+
+    #[test]
+    fn hung_hyprctl_is_a_warning() {
+        let r = errors_with(Exit::TimedOut, "");
+        assert_eq!(r.status, CheckStatus::Warn);
+        assert_eq!(
+            r.message,
+            "Could not check Hyprland config: hyprctl did not respond within 5s"
+        );
+        assert!(!r.explain.is_empty());
+    }
+
+    #[test]
+    fn unreachable_hyprland_is_skipped() {
+        for exit in [Exit::Code(4), Exit::Signaled, Exit::SpawnFailed] {
+            let r = errors_with(
+                exit,
+                "Couldn't connect to /run/user/1000/hypr/x/.socket.sock. (4)",
+            );
+            assert_eq!(r.status, CheckStatus::Skip, "{exit:?}");
+            assert_eq!(
+                r.message,
+                "Hyprland config errors not checked (hyprctl could not reach Hyprland)"
+            );
+        }
+    }
+
+    #[test]
+    fn config_errors_skip_without_hyprland() {
+        let r = with_env(&[("HYPRLAND_INSTANCE_SIGNATURE", None)], || {
+            let mut r = Vec::new();
+            check_hyprland_config_errors(&mut r);
+            r
+        })
+        .remove(0);
+        assert_eq!(r.status, CheckStatus::Skip);
+        assert_eq!(
+            r.message,
+            "Hyprland config errors not checked (Hyprland not running)"
+        );
     }
 }
