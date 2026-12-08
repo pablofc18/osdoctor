@@ -2,11 +2,11 @@
 //! Parsed with `toml` + serde into a raw form, then validated into `Config`.
 //! A missing default file means defaults; every other problem is an error.
 
-use crate::checks::CHECK_IDS;
+use crate::checks;
 use crate::model::{CheckResult, CheckStatus};
 use crate::util::fs::{config_home, display_path, join_path};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use toml::Spanned;
 
@@ -55,6 +55,8 @@ pub struct Config {
     pub thresholds: Thresholds,
     /// Check ID to mode; IDs not listed run normally.
     pub checks: BTreeMap<String, Mode>,
+    /// When set (by `--only`), only these checks run. Not read from the file.
+    pub only: Option<BTreeSet<String>>,
 }
 
 /// A config problem, already prefixed with the file path (the CLI adds `osdoctor: `).
@@ -163,11 +165,11 @@ impl Config {
 
         for (key, value) in &raw.checks {
             let id = key.get_ref();
-            if !CHECK_IDS.contains(&id.as_str()) {
+            if !checks::is_known(id) {
                 return Err(err(format!(
-                    "unknown check \"{id}\" at line {}\n  known checks: {}",
+                    "unknown check \"{id}\" at line {} ({})",
                     line(&key.span()),
-                    CHECK_IDS.join(", ")
+                    checks::LIST_HINT
                 )));
             }
             let mode = match value.get_ref().as_str() {
@@ -212,9 +214,17 @@ impl Config {
         Self::parse(&text, path)
     }
 
-    /// Whether the check `id` should run (false only when its mode is `off`).
+    /// Whether the check `id` should run: it is not `off`, and it is one of
+    /// the checks `restrict_to` was given, if it was called.
     pub fn enabled(&self, id: &str) -> bool {
-        self.checks.get(id) != Some(&Mode::Off)
+        let selected = self.only.as_ref().is_none_or(|only| only.contains(id));
+        selected && self.checks.get(id) != Some(&Mode::Off)
+    }
+
+    /// Run only the checks in `ids` (from `--only`). A check that the config
+    /// turns off stays off.
+    pub fn restrict_to(&mut self, ids: BTreeSet<String>) {
+        self.only = Some(ids);
     }
 
     /// Rewrite WARN/FAIL results whose check has a `warn` or `fail` mode.
@@ -325,7 +335,7 @@ mod tests {
     }
 
     #[test]
-    fn unknown_check_id_names_line_and_known_ids() {
+    fn unknown_check_id_names_line_and_how_to_list_checks() {
         let e = Config::parse("[checks]\n\nwaybar-script = \"off\"\n", P)
             .unwrap_err()
             .0;
@@ -334,7 +344,7 @@ mod tests {
             "{e}"
         );
         assert!(
-            e.contains("known checks: kernel-version, kernel-modules-match, root-disk-space, boot-disk-space"),
+            e.ends_with("(run 'osdoctor checks' to list the known checks)"),
             "{e}"
         );
     }
@@ -383,6 +393,15 @@ mod tests {
             e.contains("memory_warn_percent") && e.contains("line 2"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn restrict_to_runs_only_the_named_checks_and_keeps_off() {
+        let mut c = Config::parse("[checks]\npacman-log = \"off\"\n", P).unwrap();
+        c.restrict_to(["pacman-log", "tmp-writable"].map(String::from).into());
+        assert!(c.enabled("tmp-writable"));
+        assert!(!c.enabled("pacman-log"), "off in the config stays off");
+        assert!(!c.enabled("kernel-version"), "not named");
     }
 
     #[test]

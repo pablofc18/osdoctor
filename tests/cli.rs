@@ -467,3 +467,178 @@ fn hyprland_config_errors_skip_outside_hyprland() {
     assert!(s.contains("\"status\": \"skip\""), "{s}");
     assert_eq!(out.status.code(), Some(0), "{s}");
 }
+
+fn stdout_of(out: &std::process::Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+fn stderr_of(out: &std::process::Output) -> String {
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+/// The `"id"` values of a JSON report or listing, in order.
+fn json_ids(s: &str) -> Vec<String> {
+    s.lines()
+        .filter_map(|l| l.trim().strip_prefix("\"id\": \""))
+        .map(|rest| {
+            rest.trim_end_matches("\",")
+                .trim_end_matches('"')
+                .to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn checks_lists_every_check_by_group() {
+    let out = bin().arg("checks").output().unwrap();
+    let s = stdout_of(&out);
+    assert_eq!(out.status.code(), Some(0), "{s}");
+    assert!(s.starts_with("System\n  kernel-version "), "{s}");
+    assert!(s.contains("\n\nDesktop\n"), "{s}");
+    assert!(
+        s.contains("\n  hyprland-config-errors  Hyprland reports no config errors\n"),
+        "{s}"
+    );
+    let lines = s.lines().filter(|l| l.starts_with("  ")).count();
+    assert_eq!(lines, 17, "{s}");
+}
+
+#[test]
+fn checks_json_lists_id_group_and_description() {
+    let out = bin().args(["checks", "--json"]).output().unwrap();
+    let s = stdout_of(&out);
+    assert_eq!(out.status.code(), Some(0), "{s}");
+    assert!(s.starts_with("{\n  \"checks\": [\n"), "{s}");
+    assert!(
+        s.contains(
+            "\"id\": \"pacnew-files\",\n      \"group\": \"Packages\",\n      \"description\": \""
+        ),
+        "{s}"
+    );
+    assert_eq!(json_ids(&s).len(), 17, "{s}");
+}
+
+/// Listing the checks is how a user fixes a config with a bad check id, so
+/// a broken config must not block it.
+#[test]
+fn checks_works_with_a_broken_config() {
+    let (home, _) = config_home_with("[checks]\nno-such-check = \"off\"\n");
+    let out = bin_in(&home).arg("checks").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
+}
+
+#[test]
+fn only_runs_the_named_checks() {
+    let comma = bin()
+        .args(["scan", "--json", "--only", "tmp-writable,kernel-version"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        json_ids(&stdout_of(&comma)),
+        ["kernel-version", "tmp-writable"]
+    );
+
+    let repeated = bin()
+        .args([
+            "scan",
+            "--only",
+            "tmp-writable",
+            "--json",
+            "--only",
+            "kernel-version",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(stdout_of(&repeated), stdout_of(&comma));
+
+    let group = bin()
+        .args(["system", "--json", "--only", "tmp-writable,tmp-writable"])
+        .output()
+        .unwrap();
+    assert_eq!(json_ids(&stdout_of(&group)), ["tmp-writable"]);
+}
+
+#[test]
+fn only_with_an_unknown_check_is_a_usage_error() {
+    let out = bin()
+        .args(["scan", "--only", "tmp-writable,waybar-script"])
+        .output()
+        .unwrap();
+    let e = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(3), "{e}");
+    assert!(
+        e.contains("unknown check \"waybar-script\" in --only"),
+        "{e}"
+    );
+    assert!(e.contains("osdoctor checks"), "{e}");
+    assert!(stdout_of(&out).is_empty());
+}
+
+#[test]
+fn only_with_an_empty_or_missing_value_is_a_usage_error() {
+    for args in [
+        &["scan", "--only"][..],
+        &["scan", "--only", ""],
+        &["scan", "--only", "tmp-writable,,kernel-version"],
+        &["scan", "--only", "tmp-writable,"],
+    ] {
+        let out = bin().args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(3), "{args:?}");
+        assert!(stderr_of(&out).contains("--only"), "{args:?}");
+    }
+}
+
+#[test]
+fn only_with_a_check_from_another_group_is_a_usage_error() {
+    let out = bin()
+        .args(["system", "--only", "waybar-scripts"])
+        .output()
+        .unwrap();
+    let e = stderr_of(&out);
+    assert_eq!(out.status.code(), Some(3), "{e}");
+    assert!(
+        e.contains("check \"waybar-scripts\" is in the Desktop group, not System"),
+        "{e}"
+    );
+}
+
+#[test]
+fn only_keeps_checks_that_the_config_turns_off() {
+    let (home, file) = config_home_with("[checks]\ntmp-writable = \"off\"\n");
+    let out = bin_in(&home)
+        .args([
+            "scan",
+            "--json",
+            "--only",
+            "tmp-writable,kernel-version",
+            "--config",
+        ])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(json_ids(&stdout_of(&out)), ["kernel-version"]);
+}
+
+#[test]
+fn only_composes_with_strict_and_explain() {
+    let (home, file) = config_home_with("[thresholds]\nmemory_warn_percent = 100\n");
+    let run = |extra: &[&str]| {
+        bin_in(&home)
+            .args(["scan", "--only", "memory-info", "--config"])
+            .arg(&file)
+            .args(extra)
+            .output()
+            .unwrap()
+    };
+    assert_eq!(run(&[]).status.code(), Some(1));
+    assert_eq!(run(&["--strict"]).status.code(), Some(2));
+    let explained = stdout_of(&run(&["--explain"]));
+    assert!(
+        explained.lines().any(|l| l.starts_with("      ? ")),
+        "{explained}"
+    );
+    assert!(
+        explained.starts_with("System\n  ! Low available memory"),
+        "{explained}"
+    );
+}

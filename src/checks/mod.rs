@@ -12,26 +12,87 @@ pub mod system;
 use crate::config::Config;
 use crate::model::CheckResult;
 
-/// Every check ID, in report order.
-pub const CHECK_IDS: [&str; 17] = [
-    "kernel-version",
-    "kernel-modules-match",
-    "root-disk-space",
-    "boot-disk-space",
-    "tmp-writable",
-    "memory-info",
-    "failed-system-services",
-    "failed-user-services",
-    "pacman-lock",
-    "pacman-log",
-    "orphan-packages",
-    "pacnew-files",
-    "wayland-session",
-    "hyprland-socket",
-    "hyprland-config-errors",
-    "hyprland-binds",
-    "waybar-scripts",
+/// What `osdoctor checks` lists about a check.
+pub struct CheckInfo {
+    pub id: &'static str,
+    pub group: &'static str,
+    /// One short line: what the check looks at.
+    pub description: &'static str,
+}
+
+const fn info(id: &'static str, group: &'static str, description: &'static str) -> CheckInfo {
+    CheckInfo {
+        id,
+        group,
+        description,
+    }
+}
+
+/// Every check, in report order.
+pub const CHECKS: [CheckInfo; 17] = [
+    info("kernel-version", "System", "Running kernel release"),
+    info(
+        "kernel-modules-match",
+        "System",
+        "Modules exist for the running kernel",
+    ),
+    info("root-disk-space", "System", "Free space on /"),
+    info("boot-disk-space", "System", "Free space on /boot"),
+    info("tmp-writable", "System", "/tmp is writable"),
+    info("memory-info", "System", "Available memory"),
+    info("failed-system-services", "Services", "Failed system units"),
+    info("failed-user-services", "Services", "Failed user units"),
+    info("pacman-lock", "Packages", "pacman database is not locked"),
+    info(
+        "pacman-log",
+        "Packages",
+        "pacman log exists and is readable",
+    ),
+    info(
+        "orphan-packages",
+        "Packages",
+        "Packages installed as unneeded dependencies",
+    ),
+    info(
+        "pacnew-files",
+        "Packages",
+        ".pacnew/.pacsave files awaiting review in /etc",
+    ),
+    info(
+        "wayland-session",
+        "Desktop",
+        "Session is running on Wayland",
+    ),
+    info("hyprland-socket", "Desktop", "Hyprland IPC socket exists"),
+    info(
+        "hyprland-config-errors",
+        "Desktop",
+        "Hyprland reports no config errors",
+    ),
+    info(
+        "hyprland-binds",
+        "Desktop",
+        "Programs run by Hyprland exec binds exist",
+    ),
+    info(
+        "waybar-scripts",
+        "Desktop",
+        "Scripts run by Waybar modules exist",
+    ),
 ];
+
+/// Whether `id` names a check.
+pub fn is_known(id: &str) -> bool {
+    CHECKS.iter().any(|c| c.id == id)
+}
+
+/// The registry entry for `id`.
+pub fn find(id: &str) -> Option<&'static CheckInfo> {
+    CHECKS.iter().find(|c| c.id == id)
+}
+
+/// Appended to "unknown check" errors: where to find the valid ids.
+pub const LIST_HINT: &str = "run 'osdoctor checks' to list the known checks";
 
 pub fn run_system(results: &mut Vec<CheckResult>, cfg: &Config) {
     system::run(results, cfg);
@@ -63,8 +124,28 @@ mod tests {
 
     #[test]
     fn check_ids_are_unique() {
-        let set: std::collections::BTreeSet<&str> = CHECK_IDS.iter().copied().collect();
-        assert_eq!(set.len(), CHECK_IDS.len());
+        let set: std::collections::BTreeSet<&str> = CHECKS.iter().map(|c| c.id).collect();
+        assert_eq!(set.len(), CHECKS.len());
+    }
+
+    #[test]
+    fn descriptions_are_short_single_lines() {
+        for c in &CHECKS {
+            assert!(!c.description.is_empty(), "{}", c.id);
+            assert!(c.description.len() <= 60, "{}", c.id);
+            assert!(c.description.is_ascii() && !c.description.contains('\n'));
+        }
+    }
+
+    #[test]
+    fn groups_are_contiguous_and_in_report_order() {
+        let mut order: Vec<&str> = Vec::new();
+        for c in &CHECKS {
+            if order.last() != Some(&c.group) {
+                order.push(c.group);
+            }
+        }
+        assert_eq!(order, ["System", "Services", "Packages", "Desktop"]);
     }
 
     // Orchestration contract: all four groups run, contiguously, in
@@ -111,7 +192,8 @@ mod tests {
         run_all(&mut results, &Config::default());
         assert!(!results.is_empty());
         for r in &results {
-            assert!(CHECK_IDS.contains(&r.id), "unknown check id {}", r.id);
+            let info = find(r.id).unwrap_or_else(|| panic!("unknown check id {}", r.id));
+            assert_eq!(info.group, r.group, "{}", r.id);
         }
     }
 
@@ -127,7 +209,12 @@ mod tests {
     #[test]
     fn off_checks_do_not_run_or_report() {
         let _env = crate::ENV_MUTEX.lock().unwrap();
-        let cfg = cfg_off(CHECK_IDS.into_iter().filter(|&id| id != "tmp-writable"));
+        let cfg = cfg_off(
+            CHECKS
+                .iter()
+                .map(|c| c.id)
+                .filter(|&id| id != "tmp-writable"),
+        );
         let mut results = Vec::new();
         run_all(&mut results, &cfg);
         assert_eq!(results.len(), 1);

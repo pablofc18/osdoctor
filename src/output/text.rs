@@ -2,6 +2,7 @@
 //! pure (color is a parameter) so it can be tested; `print_text` decides color
 //! from the TTY + NO_COLOR and writes to stdout.
 
+use crate::checks::CheckInfo;
 use crate::model::{overall_status, summarize, CheckResult, CheckStatus};
 
 fn color_for(status: CheckStatus) -> &'static str {
@@ -97,6 +98,30 @@ pub fn render_text(results: &[CheckResult], color: bool, explain: bool) -> Strin
     out
 }
 
+/// The `osdoctor checks` listing: checks under their group headers, ids
+/// padded so the descriptions line up.
+pub fn render_checks_text(checks: &[CheckInfo]) -> String {
+    let width = checks.iter().map(|c| c.id.len()).max().unwrap_or(0);
+    let mut out = String::new();
+    let mut prev_group: Option<&str> = None;
+    for c in checks {
+        if prev_group != Some(c.group) {
+            if prev_group.is_some() {
+                out.push('\n');
+            }
+            out.push_str(c.group);
+            out.push('\n');
+            prev_group = Some(c.group);
+        }
+        out.push_str(&format!("  {:width$}  {}\n", c.id, c.description));
+    }
+    out
+}
+
+pub fn print_checks_text(checks: &[CheckInfo]) -> std::io::Result<()> {
+    super::write_stdout(&render_checks_text(checks))
+}
+
 pub fn print_text(results: &[CheckResult], explain: bool) -> std::io::Result<()> {
     super::write_stdout(&render_text(results, use_color(), explain))
 }
@@ -112,6 +137,31 @@ fn use_color() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checks_listing_is_grouped_and_aligned() {
+        let checks = [
+            CheckInfo {
+                id: "a",
+                group: "System",
+                description: "First",
+            },
+            CheckInfo {
+                id: "long-id",
+                group: "System",
+                description: "Second",
+            },
+            CheckInfo {
+                id: "c",
+                group: "Desktop",
+                description: "Third",
+            },
+        ];
+        assert_eq!(
+            render_checks_text(&checks),
+            "System\n  a        First\n  long-id  Second\n\nDesktop\n  c        Third\n"
+        );
+    }
     use crate::model::{CheckResult, CheckStatus};
 
     #[test]
