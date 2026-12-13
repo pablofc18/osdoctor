@@ -16,7 +16,7 @@ The feature build needs libsystemd and libalpm installed, which every Arch syste
 
 ## CI
 
-`.github/workflows/ci.yml` runs on pushes to `main` and on every pull request, with read-only permissions:
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on pushes to `main` and on every pull request, with read-only permissions:
 
 | Job | Runs on | What it proves |
 | --- | --- | --- |
@@ -29,16 +29,16 @@ The smoke run only asserts that `scan` runs and that `--json` is valid JSON: a C
 ## Where tests live
 
 - Unit tests sit next to the code in `#[cfg(test)] mod tests`.
-- `tests/cli.rs` runs the real binary for exit codes, usage errors and config handling.
-- `tests/json_golden.rs` and `tests/text_golden.rs` compare the renderers with `examples/` (`output.md`).
+- [`tests/cli.rs`](../tests/cli.rs) runs the real binary for exit codes, usage errors and config handling.
+- [`tests/json_golden.rs`](../tests/json_golden.rs) and [`tests/text_golden.rs`](../tests/text_golden.rs) compare the renderers with [`examples/`](../examples/) ([`output.md`](output.md)).
 
 ## Isolation from the host
 
 Tests must pass on any machine, with or without Hyprland, Waybar, pacman or a session bus, and must never read the developer's real config.
 
-- `tests/cli.rs` starts the binary through `bin()`, which points `HOME` and `XDG_CONFIG_HOME` at a missing directory; `bin_in(dir)` gives a test its own config home.
+- [`tests/cli.rs`](../tests/cli.rs) starts the binary through `bin()`, which points `HOME` and `XDG_CONFIG_HOME` at a missing directory; `bin_in(dir)` gives a test its own config home.
 - Unit tests that set or read environment variables hold `crate::ENV_MUTEX`, because concurrent `set_var` and `getenv` is undefined behavior.
-- Fixtures go in fresh temp directories (`crate::unique_dir`, `TempDir` in `tests/cli.rs`) that the test removes.
+- Fixtures go in fresh temp directories (`crate::unique_dir`, `TempDir` in [`tests/cli.rs`](../tests/cli.rs)) that the test removes.
 - A test about a host-dependent check asserts the contract that holds on every host (for example a lower bound on Desktop rows), never this machine's state.
 
 ## Rules

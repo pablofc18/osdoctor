@@ -21,7 +21,7 @@ The final C state is the `c-final` tag; it is not maintained and receives no fix
 
 `libsystemd` (sd-bus) and `libalpm` are opt-in cargo features with hand-written FFI, not crates such as `zbus` or `alpm-rs`.
 The default build links only libc, so it builds and runs anywhere; the Arch package enables both because the libraries are always present there.
-Each backend falls back to the CLI tool at runtime on a hard error (`backends.md`).
+Each backend falls back to the CLI tool at runtime on a hard error ([`backends.md`](backends.md)).
 
 ## Config file
 
@@ -49,4 +49,4 @@ Do not implement plugins, or anything that executes user-supplied code, without 
 
 ## Planned
 
-- An AUR package (issue #9). Until then `packaging/PKGBUILD` is the Arch install path.
+- An AUR package (issue #9). Until then [`packaging/PKGBUILD`](../packaging/PKGBUILD) is the Arch install path.

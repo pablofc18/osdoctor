@@ -1,7 +1,7 @@
 # Configuration
 
-The file format and every key are documented for users in the README ("Configuration") and in `man/osdoctor.1`; `examples/config.toml` is the sample, and a test parses it so it cannot rot.
-This page is how `src/config.rs` behaves.
+The file format and every key are documented for users in the README ("Configuration") and in [`man/osdoctor.1`](../man/osdoctor.1); [`examples/config.toml`](../examples/config.toml) is the sample, and a test parses it so it cannot rot.
+This page is how [`src/config.rs`](../src/config.rs) behaves.
 
 ## Finding the file
 

@@ -28,5 +28,5 @@ Adding a new optional JSON key is compatible; renaming, reordering or removing o
 
 ## Golden files
 
-`examples/sample-output.json` and `examples/sample-output.txt` are both documentation and test fixtures: `tests/json_golden.rs` and `tests/text_golden.rs` render the results in `tests/common/mod.rs` and compare byte for byte.
+[`examples/sample-output.json`](../examples/sample-output.json) and [`examples/sample-output.txt`](../examples/sample-output.txt) are both documentation and test fixtures: [`tests/json_golden.rs`](../tests/json_golden.rs) and [`tests/text_golden.rs`](../tests/text_golden.rs) render the results in [`tests/common/mod.rs`](../tests/common/mod.rs) and compare byte for byte.
 A wording or layout change updates all three in the same change, and the README example with them.

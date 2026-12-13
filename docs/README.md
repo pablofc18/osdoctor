@@ -5,7 +5,7 @@ The user-facing documentation is the top-level [`README.md`](../README.md) and t
 
 Each page describes how the project works now, in the present tense.
 Records of what happened (plans, measurements, investigation notes) are never committed: plans live in the locally excluded `.plans/` ([`workflow.md`](workflow.md)), evidence goes in the pull request, and git history keeps how a rule got here.
-Every page under `docs/` is listed below with a line on what it owns; [`tests/docs_index.rs`](../tests/docs_index.rs) fails when a page is missing from this list or a listed page does not exist.
+Every page under [`docs/`](./) is listed below with a line on what it owns; [`tests/docs_index.rs`](../tests/docs_index.rs) fails when a page is missing from this list or a listed page does not exist.
 
 ## The project and its rules
 

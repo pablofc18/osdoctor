@@ -32,9 +32,9 @@ A gap only the maintainer can close (a sign-in, an access, a decision) is raised
 
 1. Bring the branch up to date with `main` and resolve any overlap.
 2. Read the whole diff once against the ask and the plan; revert or name every change they did not ask for.
-3. Update every document the change makes stale, in the same change: `docs/`, the README, `man/osdoctor.1`, `examples/`.
+3. Update every document the change makes stale, in the same change: [`docs/`](./), the README, [`man/osdoctor.1`](../man/osdoctor.1), [`examples/`](../examples/).
 4. Prove the intent end to end: build the binary and run the commands a user would, on this machine, and keep the output as evidence. Evidence goes in the pull request description, never in a commit.
-5. Run the local gate in `testing.md` after the last edit.
+5. Run the local gate in [`testing.md`](testing.md) after the last edit.
 
 ### Tests a change adds or edits
 
@@ -50,11 +50,11 @@ A gap only the maintainer can close (a sign-in, an access, a decision) is raised
 | Default | every change | the steps above |
 | Careful | only when the maintainer asks for it | an independent review of the committed diff with `/code-review` before the pull request is opened; real findings are fixed, the rest are answered, and the review's outcome goes in Verified |
 
-Careful suits changes to the subprocess layer (`util/exec.rs`), the FFI backends and the config parser.
+Careful suits changes to the subprocess layer ([`util/exec.rs`](../src/util/exec.rs)), the FFI backends and the config parser.
 
 ## 6. The pull request is the report
 
-The description follows `.github/pull_request_template.md` and opens with `Closes #N` when an issue exists:
+The description follows [`.github/pull_request_template.md`](../.github/pull_request_template.md) and opens with `Closes #N` when an issue exists:
 
 - **Intent**: why the change exists, in the ask's words.
 - **What changed**: the behavior a user or a script sees, then the code.
@@ -72,4 +72,4 @@ A failure the change did not cause, such as a lint or a flaky test, is still fix
 
 ## 8. After the merge
 
-The plan in `.plans/` can be deleted; anything it decided that still holds belongs in `docs/` (usually `decisions.md`) before the merge.
+The plan in `.plans/` can be deleted; anything it decided that still holds belongs in [`docs/`](./) (usually [`decisions.md`](decisions.md)) before the merge.
