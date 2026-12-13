@@ -1,0 +1,52 @@
+# Decision record
+
+Each entry states a decision that is in force, why it was made, and the alternatives rejected.
+Replace an entry when a decision changes; git history keeps the old one.
+
+## Rust, not C
+
+osdoctor was first written in C23.
+It was ported to Rust with full behavioral parity (same IDs, wording, JSON bytes and exit codes) and the C sources were removed.
+The final C state is the `c-final` tag; it is not maintained and receives no fixes.
+
+## Dependencies
+
+- `libc` covers the few syscalls std does not expose: `uname`, `statvfs`, `glob`, `access`, `kill`.
+- `serde` and `toml` parse the config file. A hand-written TOML subset parser was rejected: valid TOML outside the subset would be refused, and it is code to maintain forever. This moved the MSRV to 1.85.
+- No CLI crate (`clap`) and no JSON crate: argument parsing and the JSON writer are small, hand-written and pinned by tests, and the JSON layout must stay byte-for-byte stable.
+- No subprocess crate (`wait-timeout`, `duct`) and no async runtime: none of them kills a whole process group, so `killpg` would be hand-written anyway, and the subprocess layer is the most security-sensitive point of the tool.
+- A new crate needs a need std and the existing crates cannot meet, and is discussed before it is added.
+
+## Optional native backends
+
+`libsystemd` (sd-bus) and `libalpm` are opt-in cargo features with hand-written FFI, not crates such as `zbus` or `alpm-rs`.
+The default build links only libc, so it builds and runs anywhere; the Arch package enables both because the libraries are always present there.
+Each backend falls back to the CLI tool at runtime on a hard error (`backends.md`).
+
+## Config file
+
+- An invalid config is an error: osdoctor runs nothing, prints the file, line and reason on stderr, and exits 3. A typo that silently does nothing is the failure mode this avoids.
+- Modes (`off`, `warn`, `fail`) are keyed by check ID only. Per-group toggles, per-message overrides and changing OK or SKIP rows are out of scope.
+- There is no `osdoctor config` command and osdoctor never writes or generates a config file.
+
+## Explanations (`--explain`)
+
+- Explanation only, never a command line. Prose may name fixed paths and tools as things to look at.
+- The text is set where the result is created, as `explain: &'static str`; the type guarantees at compile time that it cannot interpolate runtime data. A central table keyed by situation was rejected because tags and texts drift.
+- One text per situation, describing the situation and never the severity, because config modes and `--strict` can change the severity without changing the text.
+- English and ASCII only; translations and external text files are out of scope.
+
+## Subprocess timeouts
+
+Every subprocess runs for at most 5 seconds (`DEFAULT_TIMEOUT`), in its own process group, killed as a group with SIGKILL on timeout and always reaped.
+A check whose tool times out reports WARN ("did not respond"), not SKIP, because a hung system tool is itself a symptom.
+
+## Parked: external check plugins (issue #5)
+
+A design exists (drop-in executables in `$XDG_CONFIG_HOME/osdoctor/checks.d/`, opt-in, never as root, ownership and permission checks like ssh's `authorized_keys`, ID from the file name, `status<TAB>message[<TAB>detail]` output, 5 s timeout, 64 KiB output cap, control characters stripped).
+It is parked: the maintainer was not convinced the feature is needed.
+Do not implement plugins, or anything that executes user-supplied code, without the maintainer reopening it.
+
+## Planned
+
+- An AUR package (issue #9). Until then `packaging/PKGBUILD` is the Arch install path.

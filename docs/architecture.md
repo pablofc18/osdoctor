@@ -1,0 +1,54 @@
+# Architecture
+
+osdoctor is one crate with a library (`src/lib.rs`) and a thin binary (`src/main.rs`) that calls `cli::run` and exits with its code.
+The library exists so the integration tests under `tests/` can call the renderers directly.
+
+## Modules
+
+| Module | Owns |
+| --- | --- |
+| `model.rs` | `CheckStatus`, `CheckResult`, `Summary`, `summarize`, `exit_code`, `overall_status`, `VERSION` (from Cargo) |
+| `cli.rs` | argument parsing, the usage text, command dispatch, the exit code |
+| `config.rs` | loading, validating and applying the TOML config |
+| `checks/mod.rs` | the `CHECKS` registry and the group runners in report order |
+| `checks/system.rs` | kernel, modules, root and `/boot` space, `/tmp`, memory; syscalls and `/proc` only, never a subprocess |
+| `checks/services.rs` | failed system and user units through `systemctl`; `services_sdbus.rs` is the optional sd-bus backend |
+| `checks/packages.rs` | pacman lock, log, orphans, `.pacnew`/`.pacsave`; `packages_alpm.rs` is the optional libalpm backend |
+| `checks/desktop/` | `mod.rs`: Wayland, Hyprland socket and `hyprctl configerrors`; `hypr.rs`: exec binds through `source =` includes; `waybar.rs`: scripts in Waybar command fields |
+| `output/` | `text.rs` and `json.rs` renderers, and the only functions that write to stdout and stderr |
+| `util/exec.rs` | the one way to run a subprocess: no shell, stdin `/dev/null`, timeout, process-group kill |
+| `util/fs.rs` | access predicates, PATH lookup, `~` and XDG resolution, bounded file reads, glob |
+| `util/shell.rs` | static inspection of `sh -c` strings: which program a command line would launch |
+| `util/strings.rs` | JSON escaping, `$VAR` expansion, the bounded `Detail` accumulator, capped unique lists |
+
+## One run
+
+1. `cli::run` parses arguments. `help`, `version` and `checks` return before the config is read, so they work even when the config is broken.
+2. `--only` IDs are validated against the registry and against the command's group.
+3. `Config::load` reads the explicit `--config` path or the default XDG path; any error ends the run with exit 3 and nothing on stdout.
+4. The group runner appends results to one `Vec<CheckResult>`. Each check first asks `cfg.enabled(id)`, so an `off` or unselected check never runs.
+5. `Config::apply_overrides` rewrites WARN/FAIL statuses by mode.
+6. The text or JSON renderer prints the report, and `exit_code(summary, strict)` becomes the process exit code.
+
+## Invariants
+
+- **Results of a group are contiguous and groups come in registry order** (System, Services, Packages, Desktop). Both renderers rely on it to print group headers; tests in `checks/mod.rs` pin it.
+- **Every emitted ID is in `CHECKS` with the same group**, and the registry is the single source for `osdoctor checks`, `--only` validation and config validation.
+- **`CheckResult::new` is for OK and SKIP only; `CheckResult::problem` is for WARN and FAIL and requires a non-empty ASCII explanation.** Debug assertions enforce both.
+- **`id` and `group` are `&'static str`**: they are always literals.
+- **Only `output/` writes to stdout or stderr.** `write_stdout` treats a closed pipe as success (`osdoctor scan | head -1`) and never panics; a check never prints.
+- **Every subprocess goes through `util::exec::run_capture`** with a fixed argument list. Nothing is ever passed to a shell, and no user-controlled string becomes an argument.
+- **Everything read from the user's files is bounded**: Hyprland and Waybar config reads are capped at 1 MiB, include depth at 32, detail text at 1024 bytes, listed items at fixed caps. A huge or hostile config cannot blow up memory or the report.
+
+## Backend seams
+
+Services and orphan packages fetch data through a seam: a backend returns a typed `Query` (status, count, detail) and one shared `emit` function turns it into a `CheckResult`.
+The CLI backend and the native backend therefore cannot drift in wording (`backends.md`).
+
+## Desktop scanners
+
+`hypr.rs` and `waybar.rs` reproduce how Hyprland and Waybar actually run commands, so a reported "missing" program is really missing:
+
+- Hyprland: `source =` includes resolve `~`, `$VAR`/`${VAR}`, Hyprland `$name = value` variables, paths relative to the including file, and globs, with cycle detection on canonical paths. Only `exec`/`execr` dispatchers are checked; the `d` flag (`bindd`) adds a description field before the dispatcher. Relative commands resolve against the home directory, Hyprland's working directory.
+- Waybar: reads `config.jsonc`, else `config`, and checks the program of every `exec`, `exec-*` and `on-*` field that looks like a local script. Installed programs on PATH are not its business; URLs are ignored.
+- Both use `util::shell::command_word`, which skips `NAME=value` prefixes and refuses to guess through shell builtins and syntax.
