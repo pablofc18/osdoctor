@@ -1,18 +1,30 @@
-//! `docs/README.md` lists every page under `docs/`, one `- `page.md`: ...`
-//! line each, so an agent reading the index finds every page.
+//! `docs/README.md` lists every page under `docs/`, one
+//! `- [`page.md`](page.md): ...` line each, so a reader or an agent
+//! following the index finds every page.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
 const DOCS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/docs");
 
-/// Pages named by the index's `- `page.md`: ...` lines.
-fn listed_pages(index: &str) -> BTreeSet<String> {
+/// Pages named by the index's `- [`page.md`](target): ...` lines, as
+/// (name, link target) pairs.
+fn index_entries(index: &str) -> Vec<(String, String)> {
     index
         .lines()
-        .filter_map(|l| l.strip_prefix("- `"))
-        .filter_map(|l| l.split_once("`:"))
-        .map(|(page, _)| page.to_string())
+        .filter_map(|l| l.strip_prefix("- [`"))
+        .filter_map(|l| l.split_once("`]("))
+        .filter_map(|(page, rest)| {
+            let (target, _) = rest.split_once("):")?;
+            Some((page.to_string(), target.to_string()))
+        })
+        .collect()
+}
+
+fn listed_pages(index: &str) -> BTreeSet<String> {
+    index_entries(index)
+        .into_iter()
+        .map(|(page, _)| page)
         .collect()
 }
 
@@ -31,6 +43,15 @@ fn index_lists_exactly_the_pages_in_docs() {
     let listed = listed_pages(&index);
     let on_disk = pages_on_disk();
 
+    let wrong_links: Vec<_> = index_entries(&index)
+        .into_iter()
+        .filter(|(page, target)| page != target)
+        .collect();
+    assert!(
+        wrong_links.is_empty(),
+        "index entries whose link does not point at the named page: {wrong_links:?}"
+    );
+
     let unlisted: Vec<_> = on_disk.difference(&listed).collect();
     let missing: Vec<_> = listed.difference(&on_disk).collect();
     assert!(
@@ -45,7 +66,7 @@ fn index_lists_exactly_the_pages_in_docs() {
 
 #[test]
 fn listed_pages_parses_index_lines_only() {
-    let index = "# Title\n\nProse with `x.md`: inline.\n- `a.md`: one.\n- `b.md`: two.\n";
+    let index = "# Title\n\nProse with [`x.md`](x.md) inline.\n- [`a.md`](a.md): one.\n- [`b.md`](b.md): two.\n";
     let expected: BTreeSet<String> = ["a.md", "b.md"].map(String::from).into();
     assert_eq!(listed_pages(index), expected);
 }
