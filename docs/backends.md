@@ -1,0 +1,22 @@
+# Native backends
+
+Two cargo features replace a subprocess with a direct library call.
+Both are off by default, independent, and combinable (`--features libsystemd,libalpm`).
+
+| Feature | Module | Replaces | Links |
+| --- | --- | --- | --- |
+| `libsystemd` | [`src/checks/services_sdbus.rs`](../src/checks/services_sdbus.rs) | `systemctl [--user] --failed` | libsystemd (sd-bus, `ListUnitsFiltered` on the manager) |
+| `libalpm` | [`src/checks/packages_alpm.rs`](../src/checks/packages_alpm.rs) | `pacman -Qdtq` | libalpm from pacman (local database, install reason and reverse dependencies) |
+
+## Rules
+
+- **The native backend is tried first and falls back to the CLI tool only on a hard error** (bus unreachable, database cannot be opened). A successful native answer is never second-guessed by the CLI.
+- **Both backends return the same `Query` and share `emit`**, so wording and statuses do not depend on how the binary was built. A change to one backend's semantics changes the other in the same change.
+- **The FFI is hand-written and minimal**: only the functions used are declared, every handle is owned by a struct with `Drop`, and every `unsafe` block carries a `SAFETY` comment.
+- The modules are compiled only with their feature (`#[cfg(feature = ...)]` in [`checks/mod.rs`](../src/checks/mod.rs)), so the default build links only libc.
+
+## Where they are built
+
+- CI builds, lints and tests each feature in its own job and asserts with `ldd` that the binary really links the library ([`testing.md`](testing.md)).
+- `libalpm` is exercised in an `archlinux` container because the Ubuntu runner has no pacman.
+- [`packaging/PKGBUILD`](../packaging/PKGBUILD) enables both features for build and check.
