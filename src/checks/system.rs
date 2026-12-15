@@ -35,7 +35,13 @@ fn statvfs_free_bytes(path: &str) -> Option<u64> {
         if libc::statvfs(c.as_ptr(), &mut vfs) != 0 {
             return None;
         }
-        Some(vfs.f_bavail as u64 * vfs.f_frsize as u64)
+        // The casts are needed on 32-bit targets, where `f_frsize` (and
+        // `f_bavail` without 64-bit file offsets) is 32 bits. On 64-bit
+        // targets both are already u64, which some clippy releases report
+        // as an unnecessary cast.
+        #[allow(clippy::unnecessary_cast)]
+        let free = vfs.f_bavail as u64 * vfs.f_frsize as u64;
+        Some(free)
     }
 }
 
