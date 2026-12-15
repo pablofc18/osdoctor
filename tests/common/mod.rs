@@ -42,6 +42,13 @@ pub fn sample_results() -> Vec<CheckResult> {
             "",
         ),
         CheckResult::new(
+            "recent-coredumps",
+            "System",
+            Ok,
+            "No crashes in the last 24 hours",
+            "",
+        ),
+        CheckResult::new(
             "failed-system-services",
             "Services",
             Ok,

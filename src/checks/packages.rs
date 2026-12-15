@@ -12,7 +12,7 @@ use crate::config::{Config, Thresholds};
 use crate::model::{CheckResult, CheckStatus};
 use crate::util::exec::{run_capture, Exit, DEFAULT_TIMEOUT};
 use crate::util::fs::{file_exists, file_readable, is_executable_in_path, read_tail};
-use crate::util::strings::Detail;
+use crate::util::strings::{printable, Detail};
 use std::path::Path;
 
 const GROUP: &str = "Packages";
@@ -276,15 +276,6 @@ fn find_pacnew(root: &Path) -> Option<Vec<std::path::PathBuf>> {
     Some(found)
 }
 
-/// `path` for display, with control characters replaced by '?' so a crafted
-/// file name cannot inject terminal escapes or extra lines into the report.
-fn printable(path: &Path) -> String {
-    path.to_string_lossy()
-        .chars()
-        .map(|c| if c.is_control() { '?' } else { c })
-        .collect()
-}
-
 /// The pacnew-files row, given whether pacman is installed and the directory
 /// to search (/etc outside tests).
 fn pacnew_result(pacman: bool, root: &Path) -> CheckResult {
@@ -311,7 +302,7 @@ fn pacnew_result(pacman: bool, root: &Path) -> CheckResult {
     let mut detail: Vec<String> = found
         .iter()
         .take(PACNEW_DETAIL_PATHS)
-        .map(|p| printable(p))
+        .map(|p| printable(&p.to_string_lossy()))
         .collect();
     if found.len() > PACNEW_DETAIL_PATHS {
         detail.push(format!("and {} more", found.len() - PACNEW_DETAIL_PATHS));

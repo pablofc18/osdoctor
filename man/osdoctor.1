@@ -22,7 +22,7 @@ Run every check group (System, Services, Packages, Desktop).
 .TP
 .B system
 Run only the system checks (kernel, kernel modules, root and /boot disk
-space, /tmp, memory).
+space, /tmp, memory, crashes in the last 24 hours).
 .TP
 .B services
 Run only the service checks (failed system and user units, the PipeWire
@@ -259,4 +259,5 @@ Report issues at <https://github.com/pablofc18/osdoctor/issues>.
 .BR systemd-analyze (1),
 .BR pacman (8),
 .BR journalctl (1),
+.BR coredumpctl (1),
 .BR hyprctl (1)

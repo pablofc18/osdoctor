@@ -1,5 +1,6 @@
 //! Check group runners and the full-scan orchestration.
 
+pub mod coredumps;
 pub mod desktop;
 pub mod packages;
 #[cfg(feature = "libalpm")]
@@ -31,7 +32,7 @@ const fn info(id: &'static str, group: &'static str, description: &'static str) 
 /// Every check, in report order. Kept one argument per line by hand, so
 /// rustfmt does not collapse the short entries.
 #[rustfmt::skip]
-pub const CHECKS: [CheckInfo; 19] = [
+pub const CHECKS: [CheckInfo; 20] = [
     info(
         "kernel-version",
         "System",
@@ -61,6 +62,11 @@ pub const CHECKS: [CheckInfo; 19] = [
         "memory-info",
         "System",
         "Available memory",
+    ),
+    info(
+        "recent-coredumps",
+        "System",
+        "Programs that crashed in the last 24 hours",
     ),
     info(
         "failed-system-services",
@@ -144,6 +150,7 @@ pub const LIST_HINT: &str = "run 'osdoctor checks' to list the known checks";
 
 pub fn run_system(results: &mut Vec<CheckResult>, cfg: &Config) {
     system::run(results, cfg);
+    coredumps::run(results, cfg);
 }
 
 pub fn run_services(results: &mut Vec<CheckResult>, cfg: &Config) {
@@ -159,7 +166,7 @@ pub fn run_desktop(results: &mut Vec<CheckResult>, cfg: &Config) {
 }
 
 pub fn run_all(results: &mut Vec<CheckResult>, cfg: &Config) {
-    system::run(results, cfg);
+    run_system(results, cfg);
     services::run(results, cfg);
     packages::run(results, cfg);
     desktop::run(results, cfg);
@@ -198,7 +205,7 @@ mod tests {
 
     // Orchestration contract: all four groups run, contiguously, in
     // System -> Services -> Packages -> Desktop order. The fixed-shape groups
-    // always emit a known number of rows (System=6, Services=3, Packages=5);
+    // always emit a known number of rows (System=7, Services=3, Packages=5);
     // the Desktop group emits the two env checks plus host-dependent
     // bind/script rows (>=1 each), so its total is host-dependent and only
     // bounded below. (The plan's original exact "== 13" assertion only holds on
@@ -223,7 +230,7 @@ mod tests {
         assert_eq!(order, ["System", "Services", "Packages", "Desktop"]);
 
         let count = |name: &str| groups.iter().filter(|&&g| g == name).count();
-        assert_eq!(count("System"), 6);
+        assert_eq!(count("System"), 7);
         assert_eq!(count("Services"), 3);
         assert_eq!(count("Packages"), 5);
         assert!(
@@ -279,6 +286,7 @@ mod tests {
             "boot-disk-space",
             "tmp-writable",
             "memory-info",
+            "recent-coredumps",
         ]);
         let mut results = Vec::new();
         run_all(&mut results, &cfg);
