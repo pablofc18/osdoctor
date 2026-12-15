@@ -2,6 +2,14 @@
 //! comma-separated accumulator, a capped de-duplicating set, and environment
 //! variable expansion.
 
+/// `s` with control characters replaced by '?', so a crafted file or program
+/// name cannot inject terminal escapes or extra lines into a report.
+pub fn printable(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
 /// Escape `input` for embedding in a JSON double-quoted string.
 pub fn json_escape(input: &str) -> String {
     let mut out = String::with_capacity(input.len());

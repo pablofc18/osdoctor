@@ -7,7 +7,7 @@ use crate::config::Config;
 use crate::model::{CheckResult, CheckStatus};
 use crate::util::exec::{run_capture, Exit, DEFAULT_TIMEOUT};
 use crate::util::fs::is_executable_in_path;
-use crate::util::strings::Detail;
+use crate::util::strings::{printable, Detail};
 
 const GROUP: &str = "System";
 const ID: &str = "recent-coredumps";
@@ -29,14 +29,6 @@ or the system is overloaded.";
 const EXPLAIN_FAILED: &str = "coredumpctl could not read the crash records from the systemd \
 journal, so recent crashes are unknown. The journal files may be damaged or unreadable; the \
 detail shows what coredumpctl reported.";
-
-/// `s` with control characters replaced by '?', so a crafted program name
-/// cannot inject terminal escapes or extra lines into the report.
-fn printable(s: &str) -> String {
-    s.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
-        .collect()
-}
 
 /// The program of one `coredumpctl list --no-legend` line:
 /// `TIME(4 words) PID UID GID SIG COREFILE EXE SIZE`. A path with spaces
@@ -171,7 +163,7 @@ mod tests {
     /// `coredumpctl --no-pager --no-legend --since=-24h list` as read on an
     /// Arch desktop after one crash.
     const ONE_CRASH: &str =
-        "Mon 2026-12-14 18:27:27 CET 27089 1000 1000 SIGTRAP present /opt/infinitary/infinitary 38M\n";
+        "Mon 2026-12-14 18:27:27 CET 27089 1000 1000 SIGTRAP present /usr/bin/foot 38M\n";
 
     fn ran(exit: Exit, stdout: &str, stderr: &str) -> CheckResult {
         coredumps_result(Some((exit, stdout, stderr)))
@@ -193,17 +185,17 @@ mod tests {
         let r = ran(Exit::Code(0), ONE_CRASH, "");
         assert_eq!(r.status, CheckStatus::Warn);
         assert_eq!(r.message, "1 crash in the last 24 hours");
-        assert_eq!(r.detail, "/opt/infinitary/infinitary");
+        assert_eq!(r.detail, "/usr/bin/foot");
         assert!(r.explain.contains("backtrace"), "{}", r.explain);
 
         let three = format!(
             "{ONE_CRASH}\
 Mon 2026-12-14 19:02:10 CET  4120 1000 1000 SIGSEGV present  /usr/bin/waybar 2.1M\n\
-Mon 2026-12-14 19:40:55 CET 27102 1000 1000 SIGTRAP present /opt/infinitary/infinitary   36M\n"
+Mon 2026-12-14 19:40:55 CET 27102 1000 1000 SIGTRAP present /usr/bin/foot   36M\n"
         );
         let r = ran(Exit::Code(0), &three, "");
         assert_eq!(r.message, "3 crashes in the last 24 hours");
-        assert_eq!(r.detail, "/opt/infinitary/infinitary, /usr/bin/waybar");
+        assert_eq!(r.detail, "/usr/bin/foot, /usr/bin/waybar");
     }
 
     #[test]
