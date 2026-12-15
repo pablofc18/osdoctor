@@ -691,6 +691,16 @@ Id=pipewire-pulse.service\nLoadState=loaded\nActiveState=active\n";
         // A crash-looping service sits in "activating" between restarts.
         let looping = audio(&audio_with(&[("pipewire.service", "loaded", "activating")]));
         assert_eq!(looping.detail, "pipewire.service (activating)");
+
+        // Masked: systemd will not start it, even though PipeWire waits on
+        // its socket and would otherwise excuse it.
+        let masked = audio(&audio_with(&[
+            ("pipewire.service", "loaded", "inactive"),
+            ("wireplumber.service", "masked", "inactive"),
+        ]));
+        assert_eq!(masked.status, CheckStatus::Warn);
+        assert_eq!(masked.message, "1 audio service not running");
+        assert_eq!(masked.detail, "wireplumber.service (masked)");
     }
 
     #[test]
