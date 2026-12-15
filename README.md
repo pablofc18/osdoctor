@@ -36,6 +36,7 @@ System
 Services
   ✓ No failed system services
   ✓ No failed user services
+  ✓ PipeWire and WirePlumber are running
 
 Packages
   ✓ pacman database is unlocked
@@ -52,7 +53,7 @@ Desktop
 
 Summary
   Status: FAIL
-  Checks: 15 ok, 1 warning, 1 failure
+  Checks: 16 ok, 1 warning, 1 failure
 ```
 
 Output is colorized when writing to a terminal, and plain when piped or when
@@ -91,6 +92,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | System   | `memory-info`             | `/proc/meminfo` (WARN when < 10% available)                          |
 | Services | `failed-system-services`  | Failed system units, via sd-bus or `systemctl --failed`              |
 | Services | `failed-user-services`    | Failed user units, via sd-bus or `systemctl --user --failed` (SKIP without a user session) |
+| Services | `audio-stack`             | PipeWire, WirePlumber and, when installed, pipewire-pulse user services are running or waiting on their socket, via `systemctl --user show` (WARN lists the units that are not; SKIP without a user session or PipeWire) |
 | Packages | `pacman-lock`             | `/var/lib/pacman/db.lck` present → FAIL                              |
 | Packages | `pacman-log`              | `/var/log/pacman.log` exists and is readable                         |
 | Packages | `orphan-packages`         | Orphans via libalpm or `pacman -Qdtq` (SKIP without pacman or when pacman fails) |

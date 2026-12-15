@@ -10,6 +10,7 @@ System
 Services
   ✓ No failed system services
   ✓ No failed user services
+  ✓ PipeWire and WirePlumber are running
 
 Packages
   ✓ pacman database is unlocked
@@ -26,4 +27,4 @@ Desktop
 
 Summary
   Status: FAIL
-  Checks: 15 ok, 1 warning, 1 failure
+  Checks: 16 ok, 1 warning, 1 failure

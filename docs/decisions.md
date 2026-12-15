@@ -41,6 +41,12 @@ Each backend falls back to the CLI tool at runtime on a hard error ([`backends.m
 Every subprocess runs for at most 5 seconds (`DEFAULT_TIMEOUT`), in its own process group, killed as a group with SIGKILL on timeout and always reaped.
 A check whose tool times out reports WARN ("did not respond"), not SKIP, because a hung system tool is itself a symptom.
 
+## Checks of user services
+
+- They read each unit's state with `systemctl --user show` and a fixed property list, in both builds; the sd-bus backend covers only the failed-unit queries.
+- They never call the service itself: a D-Bus call to a portal or to PipeWire would start it, and a scan must not change what it inspects.
+- A unit that is inactive because its socket or D-Bus name starts it on first use counts as ready, not as a problem.
+
 ## Parked: external check plugins (issue #5)
 
 A design exists (drop-in executables in `$XDG_CONFIG_HOME/osdoctor/checks.d/`, opt-in, never as root, ownership and permission checks like ssh's `authorized_keys`, ID from the file name, `status<TAB>message[<TAB>detail]` output, 5 s timeout, 64 KiB output cap, control characters stripped).

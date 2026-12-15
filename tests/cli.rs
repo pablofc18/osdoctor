@@ -360,7 +360,8 @@ fn hung_systemctl_times_out_instead_of_hanging() {
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     let path = format!("{}:/usr/bin:/bin", bin_dir.display());
 
-    let (home, file) = config_home_with("[checks]\nfailed-user-services = \"off\"\n");
+    let (home, file) =
+        config_home_with("[checks]\nfailed-user-services = \"off\"\naudio-stack = \"off\"\n");
     let start = Instant::now();
     let out = bin_in(&home)
         .env("PATH", path)
@@ -377,6 +378,50 @@ fn hung_systemctl_times_out_instead_of_hanging() {
         "{s}"
     );
     assert!(s.contains("\"status\": \"warn\""), "{s}");
+    assert_eq!(out.status.code(), Some(1), "{s}");
+}
+
+/// audio-stack asks the user manager about the PipeWire units with a fixed
+/// argument list and reports the ones that are not running.
+#[test]
+fn audio_stack_reports_units_not_running() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin_dir = TempDir::new();
+    let fake = bin_dir.join("systemctl");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\n\
+         [ \"$*\" = '--user show --property=Id,LoadState,ActiveState pipewire.socket pipewire.service wireplumber.service pipewire-pulse.socket pipewire-pulse.service' ] || exit 9\n\
+         printf 'Id=pipewire.socket\\nLoadState=loaded\\nActiveState=active\\n\\n'\n\
+         printf 'Id=pipewire.service\\nLoadState=loaded\\nActiveState=active\\n\\n'\n\
+         printf 'Id=wireplumber.service\\nLoadState=loaded\\nActiveState=failed\\n\\n'\n\
+         printf 'Id=pipewire-pulse.socket\\nLoadState=loaded\\nActiveState=active\\n\\n'\n\
+         printf 'Id=pipewire-pulse.service\\nLoadState=loaded\\nActiveState=active\\n'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin_dir.display());
+
+    let (home, file) = config_home_with(
+        "[checks]\nfailed-system-services = \"off\"\nfailed-user-services = \"off\"\n",
+    );
+    let out = bin_in(&home)
+        .env("PATH", path)
+        .args(["services", "--json", "--config"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(json_ids(&s), ["audio-stack"], "{s}");
+    assert!(
+        s.contains("\"message\": \"1 audio service not running\""),
+        "{s}"
+    );
+    assert!(
+        s.contains("\"detail\": \"wireplumber.service (failed)\""),
+        "{s}"
+    );
     assert_eq!(out.status.code(), Some(1), "{s}");
 }
 
@@ -500,7 +545,7 @@ fn checks_lists_every_check_by_group() {
         "{s}"
     );
     let lines = s.lines().filter(|l| l.starts_with("  ")).count();
-    assert_eq!(lines, 17, "{s}");
+    assert_eq!(lines, 18, "{s}");
 }
 
 #[test]
@@ -515,7 +560,7 @@ fn checks_json_lists_id_group_and_description() {
         ),
         "{s}"
     );
-    assert_eq!(json_ids(&s).len(), 17, "{s}");
+    assert_eq!(json_ids(&s).len(), 18, "{s}");
 }
 
 /// Listing the checks is how a user fixes a config with a bad check id, so
