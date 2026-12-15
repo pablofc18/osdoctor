@@ -36,6 +36,7 @@ System
 Services
   ✓ No failed system services
   ✓ No failed user services
+  ✓ PipeWire and WirePlumber are running
 
 Packages
   ✓ pacman database is unlocked
@@ -52,7 +53,7 @@ Desktop
 
 Summary
   Status: FAIL
-  Checks: 15 ok, 1 warning, 1 failure
+  Checks: 16 ok, 1 warning, 1 failure
 ```
 
 Output is colorized when writing to a terminal, and plain when piped or when
@@ -91,6 +92,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | System   | `memory-info`             | `/proc/meminfo` (WARN when < 10% available)                          |
 | Services | `failed-system-services`  | Failed system units, via sd-bus or `systemctl --failed`              |
 | Services | `failed-user-services`    | Failed user units, via sd-bus or `systemctl --user --failed` (SKIP without a user session) |
+| Services | `audio-stack`             | PipeWire, WirePlumber and, when installed, pipewire-pulse user services are running or waiting on their socket, via `systemctl --user show` (WARN lists the units that are not; SKIP without a user session or PipeWire) |
 | Packages | `pacman-lock`             | `/var/lib/pacman/db.lck` present → FAIL                              |
 | Packages | `pacman-log`              | `/var/log/pacman.log` exists and is readable                         |
 | Packages | `orphan-packages`         | Orphans via libalpm or `pacman -Qdtq` (SKIP without pacman or when pacman fails) |
@@ -133,8 +135,8 @@ sudo install -Dm644 man/osdoctor.1 /usr/local/share/man/man1/osdoctor.1
 ### Build options
 
 By default the build links only libc and the service checks shell out to
-`systemctl`. To query systemd directly over D-Bus instead (faster, with no
-subprocess or text parsing), enable the `libsystemd` feature:
+`systemctl`. To query failed units directly over D-Bus instead (faster, with no
+subprocess or text parsing for them), enable the `libsystemd` feature:
 
 ```sh
 cargo build --release --features libsystemd
@@ -144,6 +146,9 @@ This needs libsystemd (`libsystemd-dev` on Debian/Ubuntu; `systemd-libs` on
 Arch). The sd-bus backend is tried first and falls back to `systemctl` at
 runtime if the system bus is unavailable, so a binary built this way still
 behaves sensibly on hosts without a reachable bus.
+
+The audio-stack check runs `systemctl --user show` in both builds: the sd-bus
+backend covers only the failed-unit queries.
 
 For the orphan-package check, you can likewise read the local pacman database
 directly via libalpm instead of shelling out to `pacman -Qdtq`:

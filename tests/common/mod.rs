@@ -56,6 +56,13 @@ pub fn sample_results() -> Vec<CheckResult> {
             "",
         ),
         CheckResult::new(
+            "audio-stack",
+            "Services",
+            Ok,
+            "PipeWire and WirePlumber are running",
+            "",
+        ),
+        CheckResult::new(
             "pacman-lock",
             "Packages",
             Ok,

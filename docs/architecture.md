@@ -12,7 +12,7 @@ The library exists so the integration tests under [`tests/`](../tests/) can call
 | [`config.rs`](../src/config.rs) | loading, validating and applying the TOML config |
 | [`checks/mod.rs`](../src/checks/mod.rs) | the `CHECKS` registry and the group runners in report order |
 | [`checks/system.rs`](../src/checks/system.rs) | kernel, modules, root and `/boot` space, `/tmp`, memory; syscalls and `/proc` only, never a subprocess |
-| [`checks/services.rs`](../src/checks/services.rs) | failed system and user units through `systemctl`; `services_sdbus.rs` is the optional sd-bus backend |
+| [`checks/services.rs`](../src/checks/services.rs) | failed system and user units through `systemctl`, and the PipeWire audio units through `systemctl --user show`; `services_sdbus.rs` is the optional sd-bus backend for the failed units |
 | [`checks/packages.rs`](../src/checks/packages.rs) | pacman lock, log, orphans, `.pacnew`/`.pacsave`; `packages_alpm.rs` is the optional libalpm backend |
 | [`checks/desktop/`](../src/checks/desktop/) | `mod.rs`: Wayland, Hyprland socket and `hyprctl configerrors`; `hypr.rs`: exec binds through `source =` includes; `waybar.rs`: scripts in Waybar command fields |
 | [`output/`](../src/output/) | `text.rs` and `json.rs` renderers, and the only functions that write to stdout and stderr |
@@ -42,8 +42,9 @@ The library exists so the integration tests under [`tests/`](../tests/) can call
 
 ## Backend seams
 
-Services and orphan packages fetch data through a seam: a backend returns a typed `Query` (status, count, detail) and one shared `emit` function turns it into a `CheckResult`.
+Failed-unit queries in services and orphan packages fetch data through a seam: a backend returns a typed `Query` (status, count, detail) and one shared `emit` function turns it into a `CheckResult`.
 The CLI backend and the native backend therefore cannot drift in wording ([`backends.md`](backends.md)).
+The audio-stack check has no seam: it reads `systemctl --user show` directly in both builds.
 
 ## Desktop scanners
 

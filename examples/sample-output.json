@@ -1,7 +1,7 @@
 {
   "status": "fail",
   "summary": {
-    "ok": 15,
+    "ok": 16,
     "warn": 1,
     "fail": 1,
     "skip": 0
@@ -55,6 +55,11 @@
           "id": "failed-user-services",
           "status": "ok",
           "message": "No failed user services"
+        },
+        {
+          "id": "audio-stack",
+          "status": "ok",
+          "message": "PipeWire and WirePlumber are running"
         }
       ]
     },

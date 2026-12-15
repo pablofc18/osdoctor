@@ -24,7 +24,8 @@ toml = { version = "1", default-features = false, features = ["std", "serde", "p
 # only libc). Each is tried first and falls back to the CLI tool at runtime on
 # a hard error.
 [features]
-# Query systemd over D-Bus via libsystemd (sd-bus) instead of parsing systemctl.
+# Query failed units over D-Bus via libsystemd (sd-bus) instead of parsing
+# systemctl. The audio-stack check still runs systemctl --user show.
 libsystemd = []
 # Read the local pacman database via libalpm instead of running pacman -Qdtq.
 libalpm = []

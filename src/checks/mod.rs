@@ -31,7 +31,7 @@ const fn info(id: &'static str, group: &'static str, description: &'static str) 
 /// Every check, in report order. Kept one argument per line by hand, so
 /// rustfmt does not collapse the short entries.
 #[rustfmt::skip]
-pub const CHECKS: [CheckInfo; 17] = [
+pub const CHECKS: [CheckInfo; 18] = [
     info(
         "kernel-version",
         "System",
@@ -71,6 +71,11 @@ pub const CHECKS: [CheckInfo; 17] = [
         "failed-user-services",
         "Services",
         "Failed user units",
+    ),
+    info(
+        "audio-stack",
+        "Services",
+        "PipeWire and WirePlumber user services are running",
     ),
     info(
         "pacman-lock",
@@ -188,7 +193,7 @@ mod tests {
 
     // Orchestration contract: all four groups run, contiguously, in
     // System -> Services -> Packages -> Desktop order. The fixed-shape groups
-    // always emit a known number of rows (System=6, Services=2, Packages=4);
+    // always emit a known number of rows (System=6, Services=3, Packages=4);
     // the Desktop group emits the two env checks plus host-dependent
     // bind/script rows (>=1 each), so its total is host-dependent and only
     // bounded below. (The plan's original exact "== 13" assertion only holds on
@@ -214,7 +219,7 @@ mod tests {
 
         let count = |name: &str| groups.iter().filter(|&&g| g == name).count();
         assert_eq!(count("System"), 6);
-        assert_eq!(count("Services"), 2);
+        assert_eq!(count("Services"), 3);
         assert_eq!(count("Packages"), 4);
         assert!(
             count("Desktop") >= 4,
@@ -274,7 +279,7 @@ mod tests {
         run_all(&mut results, &cfg);
         assert!(results.iter().all(|r| r.group != "System"));
         let count = |name: &str| results.iter().filter(|r| r.group == name).count();
-        assert_eq!(count("Services"), 2);
+        assert_eq!(count("Services"), 3);
         assert_eq!(count("Packages"), 4);
     }
 }
