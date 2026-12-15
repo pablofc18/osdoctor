@@ -42,8 +42,9 @@ The library exists so the integration tests under [`tests/`](../tests/) can call
 
 ## Backend seams
 
-Services and orphan packages fetch data through a seam: a backend returns a typed `Query` (status, count, detail) and one shared `emit` function turns it into a `CheckResult`.
+Failed-unit queries in services and orphan packages fetch data through a seam: a backend returns a typed `Query` (status, count, detail) and one shared `emit` function turns it into a `CheckResult`.
 The CLI backend and the native backend therefore cannot drift in wording ([`backends.md`](backends.md)).
+The audio-stack check has no seam: it reads `systemctl --user show` directly in both builds.
 
 ## Desktop scanners
 

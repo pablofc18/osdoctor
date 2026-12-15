@@ -135,8 +135,8 @@ sudo install -Dm644 man/osdoctor.1 /usr/local/share/man/man1/osdoctor.1
 ### Build options
 
 By default the build links only libc and the service checks shell out to
-`systemctl`. To query systemd directly over D-Bus instead (faster, with no
-subprocess or text parsing), enable the `libsystemd` feature:
+`systemctl`. To query failed units directly over D-Bus instead (faster, with no
+subprocess or text parsing for them), enable the `libsystemd` feature:
 
 ```sh
 cargo build --release --features libsystemd
@@ -146,6 +146,9 @@ This needs libsystemd (`libsystemd-dev` on Debian/Ubuntu; `systemd-libs` on
 Arch). The sd-bus backend is tried first and falls back to `systemctl` at
 runtime if the system bus is unavailable, so a binary built this way still
 behaves sensibly on hosts without a reachable bus.
+
+The audio-stack check runs `systemctl --user show` in both builds: the sd-bus
+backend covers only the failed-unit queries.
 
 For the orphan-package check, you can likewise read the local pacman database
 directly via libalpm instead of shelling out to `pacman -Qdtq`:
