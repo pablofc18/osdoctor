@@ -32,7 +32,7 @@ const fn info(id: &'static str, group: &'static str, description: &'static str) 
 /// Every check, in report order. Kept one argument per line by hand, so
 /// rustfmt does not collapse the short entries.
 #[rustfmt::skip]
-pub const CHECKS: [CheckInfo; 20] = [
+pub const CHECKS: [CheckInfo; 21] = [
     info(
         "kernel-version",
         "System",
@@ -133,6 +133,11 @@ pub const CHECKS: [CheckInfo; 20] = [
         "Desktop",
         "Scripts run by Waybar modules exist",
     ),
+    info(
+        "xdg-portal",
+        "Desktop",
+        "xdg-desktop-portal (and Hyprland backend) can serve apps",
+    ),
 ];
 
 /// Whether `id` names a check.
@@ -206,11 +211,9 @@ mod tests {
     // Orchestration contract: all four groups run, contiguously, in
     // System -> Services -> Packages -> Desktop order. The fixed-shape groups
     // always emit a known number of rows (System=7, Services=3, Packages=5);
-    // the Desktop group emits the two env checks plus host-dependent
-    // bind/script rows (>=1 each), so its total is host-dependent and only
-    // bounded below. (The plan's original exact "== 13" assertion only holds on
-    // a host with no Hyprland/Waybar config; this machine has both, so we assert
-    // the host-independent contract instead.)
+    // the Desktop group emits four one-row checks (Wayland, socket, config
+    // errors, portal) plus host-dependent bind/script rows (>=1 each), so its
+    // total is host-dependent and only bounded below.
     #[test]
     fn run_all_emits_four_groups_in_order() {
         // run_all's desktop checks read HOME / XDG_* via the environment; hold
@@ -234,7 +237,7 @@ mod tests {
         assert_eq!(count("Services"), 3);
         assert_eq!(count("Packages"), 5);
         assert!(
-            count("Desktop") >= 4,
+            count("Desktop") >= 6,
             "Desktop group had {} rows",
             count("Desktop")
         );

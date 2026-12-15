@@ -1,7 +1,7 @@
 {
   "status": "fail",
   "summary": {
-    "ok": 18,
+    "ok": 19,
     "warn": 1,
     "fail": 1,
     "skip": 0
@@ -125,6 +125,11 @@
           "id": "waybar-scripts",
           "status": "fail",
           "message": "Waybar config references missing script: ~/.config/waybar/scripts/battery"
+        },
+        {
+          "id": "xdg-portal",
+          "status": "ok",
+          "message": "xdg-desktop-portal and its Hyprland backend are ready"
         }
       ]
     }

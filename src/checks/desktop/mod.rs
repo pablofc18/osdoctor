@@ -1,7 +1,9 @@
 //! Desktop checks: Wayland session, Hyprland socket, Hyprland config errors,
-//! Hyprland binds (hypr), and Waybar scripts (waybar).
+//! Hyprland binds (hypr), Waybar scripts (waybar), and the desktop portal
+//! (portal).
 
 pub(crate) mod hypr;
+pub(crate) mod portal;
 pub(crate) mod waybar;
 
 use crate::config::Config;
@@ -226,6 +228,9 @@ pub fn run(results: &mut Vec<CheckResult>, cfg: &Config) {
     }
     if cfg.enabled("waybar-scripts") {
         waybar::check_scripts(results);
+    }
+    if cfg.enabled("xdg-portal") {
+        portal::check_portal(results);
     }
 }
 
