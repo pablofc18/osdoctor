@@ -1,6 +1,6 @@
-//! String helpers std does not provide: JSON escaping, a bounded
-//! comma-separated accumulator, a capped de-duplicating set, and environment
-//! variable expansion.
+//! String helpers std does not provide: JSON escaping, a control-character
+//! filter for report text, a bounded comma-separated accumulator, a capped
+//! de-duplicating set, and environment variable expansion.
 
 /// `s` with control characters replaced by '?', so a crafted file or program
 /// name cannot inject terminal escapes or extra lines into a report.

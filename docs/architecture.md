@@ -20,7 +20,7 @@ The library exists so the integration tests under [`tests/`](../tests/) can call
 | [`util/exec.rs`](../src/util/exec.rs) | the one way to run a subprocess: no shell, stdin `/dev/null`, timeout, process-group kill |
 | [`util/fs.rs`](../src/util/fs.rs) | access predicates, PATH lookup, `~` and XDG resolution, bounded file reads, glob |
 | [`util/shell.rs`](../src/util/shell.rs) | static inspection of `sh -c` strings: which program a command line would launch |
-| [`util/strings.rs`](../src/util/strings.rs) | JSON escaping, `$VAR` expansion, the bounded `Detail` accumulator, capped unique lists |
+| [`util/strings.rs`](../src/util/strings.rs) | JSON escaping, the control-character filter `printable`, `$VAR` expansion, the bounded `Detail` accumulator, capped unique lists |
 
 ## One run
 

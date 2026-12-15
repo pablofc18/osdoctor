@@ -276,8 +276,6 @@ fn find_pacnew(root: &Path) -> Option<Vec<std::path::PathBuf>> {
     Some(found)
 }
 
-/// `path` for display, with control characters replaced by '?' so a crafted
-/// file name cannot inject terminal escapes or extra lines into the report.
 /// The pacnew-files row, given whether pacman is installed and the directory
 /// to search (/etc outside tests).
 fn pacnew_result(pacman: bool, root: &Path) -> CheckResult {
