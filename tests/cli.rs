@@ -545,7 +545,7 @@ fn checks_lists_every_check_by_group() {
         "{s}"
     );
     let lines = s.lines().filter(|l| l.starts_with("  ")).count();
-    assert_eq!(lines, 18, "{s}");
+    assert_eq!(lines, 19, "{s}");
 }
 
 #[test]
@@ -560,7 +560,7 @@ fn checks_json_lists_id_group_and_description() {
         ),
         "{s}"
     );
-    assert_eq!(json_ids(&s).len(), 18, "{s}");
+    assert_eq!(json_ids(&s).len(), 19, "{s}");
 }
 
 /// Listing the checks is how a user fixes a config with a bad check id, so

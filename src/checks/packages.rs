@@ -1,5 +1,6 @@
-//! Packages checks: pacman db lock, log, orphan packages, and pending
-//! .pacnew/.pacsave files under /etc.
+//! Packages checks: pacman db lock, log, orphan packages, pending
+//! .pacnew/.pacsave files under /etc, and days since the last full system
+//! upgrade.
 //!
 //! The orphan-package lookup sits behind a small backend seam. `query_pacman`
 //! runs `pacman -Qdtq`; when built with the `libalpm` feature,
@@ -7,10 +8,10 @@
 //! tried first, falling back to pacman only on a hard error. `emit` turns
 //! either backend's result into the check output, so both share wording.
 
-use crate::config::Config;
+use crate::config::{Config, Thresholds};
 use crate::model::{CheckResult, CheckStatus};
 use crate::util::exec::{run_capture, Exit, DEFAULT_TIMEOUT};
-use crate::util::fs::{file_exists, file_readable, is_executable_in_path};
+use crate::util::fs::{file_exists, file_readable, is_executable_in_path, read_tail};
 use crate::util::strings::Detail;
 use std::path::Path;
 
@@ -21,6 +22,13 @@ const PACNEW_ROOT: &str = "/etc";
 const PACNEW_MAX_DEPTH: usize = 16;
 /// How many paths the pacnew-files detail lists before "and N more".
 const PACNEW_DETAIL_PATHS: usize = 10;
+const PACMAN_LOG: &str = "/var/log/pacman.log";
+/// How much of the end of pacman.log last-system-upgrade reads: years of
+/// normal use, while a huge log cannot slow the scan down.
+const UPGRADE_LOG_TAIL: u64 = 4 * 1024 * 1024;
+/// What pacman logs after the timestamp when a full system upgrade starts.
+const UPGRADE_MARKER: &str = "] [PACMAN] starting full system upgrade";
+const DAY: i64 = 24 * 60 * 60;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum QueryStatus {
@@ -165,6 +173,9 @@ pub fn run(results: &mut Vec<CheckResult>, cfg: &Config) {
     }
     if cfg.enabled("pacnew-files") {
         check_pacnew(results);
+    }
+    if cfg.enabled("last-system-upgrade") {
+        check_last_upgrade(results, &cfg.thresholds);
     }
 }
 
@@ -323,6 +334,133 @@ Until they are reviewed, the active config may be missing new options or default
 updated package expects, or changes you made may no longer be in effect. Compare each file \
 with the one it belongs to and merge the differences; pacdiff from pacman-contrib walks \
 through them one by one.";
+
+const EXPLAIN_UPGRADE_OLD: &str = "The last full system upgrade recorded in \
+/var/log/pacman.log is older than the configured threshold. Arch is a rolling release that only \
+supports fully upgraded systems: the longer a full upgrade waits, the more security fixes are \
+missing and the larger and riskier the next upgrade becomes. Read the Arch Linux news before a \
+large upgrade.";
+
+const EXPLAIN_NO_UPGRADE: &str = "pacman records the start of every full system upgrade in \
+/var/log/pacman.log, but its last 4 MiB hold none. This is expected on a freshly installed \
+system until its first full upgrade; otherwise the log may have been cleared or rotated, or \
+LogFile in /etc/pacman.conf points to another file.";
+
+/// Days from 1970-01-01 to the proleptic Gregorian date `y`-`m`-`d`
+/// (Howard Hinnant's days_from_civil).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Seconds since the epoch of the `[YYYY-MM-DDTHH:MM:SS+HHMM]` timestamp
+/// that starts a pacman.log line, or None when the line does not start
+/// with one (the pre-2018 `[YYYY-MM-DD HH:MM]` format included).
+fn log_time(line: &str) -> Option<i64> {
+    let b = line.as_bytes();
+    if b.len() < 26 || b[0] != b'[' || b[25] != b']' {
+        return None;
+    }
+    let seps = [(5, b'-'), (8, b'-'), (11, b'T'), (14, b':'), (17, b':')];
+    if seps.iter().any(|&(i, c)| b[i] != c) {
+        return None;
+    }
+    let num = |from: usize, to: usize| {
+        b[from..to].iter().try_fold(0i64, |n, &c| {
+            c.is_ascii_digit().then(|| n * 10 + i64::from(c - b'0'))
+        })
+    };
+    let sign = match b[20] {
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    let (y, mo, d) = (num(1, 5)?, num(6, 8)?, num(9, 11)?);
+    let (h, mi, s) = (num(12, 14)?, num(15, 17)?, num(18, 20)?);
+    let (oh, om) = (num(21, 23)?, num(23, 25)?);
+    if !(1..=12).contains(&mo)
+        || !(1..=31).contains(&d)
+        || h > 23
+        || mi > 59
+        || s > 60
+        || oh > 23
+        || om > 59
+    {
+        return None;
+    }
+    let local = days_from_civil(y, mo, d) * DAY + h * 3600 + mi * 60 + s;
+    Some(local - sign * (oh * 3600 + om * 60))
+}
+
+/// When the last full system upgrade in `log` started, in seconds since the
+/// epoch.
+fn last_upgrade(log: &str) -> Option<i64> {
+    log.lines()
+        .rev()
+        .filter(|l| l.trim_end().ends_with(UPGRADE_MARKER))
+        .find_map(log_time)
+}
+
+/// The last-system-upgrade row, given whether pacman is installed, the end
+/// of pacman.log (None = unreadable), the time now in seconds since the
+/// epoch, and the thresholds.
+fn last_upgrade_result(pacman: bool, log: Option<&str>, now: i64, t: &Thresholds) -> CheckResult {
+    const ID: &str = "last-system-upgrade";
+    let skip = |message: &str| CheckResult::new(ID, GROUP, CheckStatus::Skip, message, "");
+    if !pacman {
+        return skip("pacman not available");
+    }
+    // pacman-log already warns about a missing or unreadable log.
+    let Some(log) = log else {
+        return skip("pacman log not readable");
+    };
+    let Some(at) = last_upgrade(log) else {
+        return CheckResult::problem(
+            ID,
+            GROUP,
+            CheckStatus::Warn,
+            "No full system upgrade found in pacman log",
+            "",
+            EXPLAIN_NO_UPGRADE,
+        );
+    };
+    // A clock set back after the upgrade counts as "less than a day".
+    let days = ((now - at) / DAY).max(0).unsigned_abs();
+    let message = match days {
+        0 => "Last full system upgrade less than a day ago".to_string(),
+        1 => "Last full system upgrade 1 day ago".to_string(),
+        n => format!("Last full system upgrade {n} days ago"),
+    };
+    if t.upgrade_warn_days > 0 && days > t.upgrade_warn_days {
+        CheckResult::problem(
+            ID,
+            GROUP,
+            CheckStatus::Warn,
+            message,
+            "",
+            EXPLAIN_UPGRADE_OLD,
+        )
+    } else {
+        CheckResult::new(ID, GROUP, CheckStatus::Ok, message, "")
+    }
+}
+
+fn check_last_upgrade(results: &mut Vec<CheckResult>, t: &Thresholds) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
+    let log = read_tail(PACMAN_LOG, UPGRADE_LOG_TAIL);
+    results.push(last_upgrade_result(
+        is_executable_in_path("pacman"),
+        log.as_deref(),
+        now,
+        t,
+    ));
+}
 
 #[cfg(test)]
 mod tests {
@@ -600,5 +738,125 @@ mod tests {
         let q = classify(Exit::TimedOut, "", "");
         assert_eq!(q.status, QueryStatus::Failed);
         assert_eq!(q.detail, "pacman -Qdtq did not finish within 5s");
+    }
+
+    /// Lines of a real /var/log/pacman.log: two full upgrades, then a later
+    /// install that is not one.
+    const PACMAN_LOG_TAIL: &str = "\
+[2026-12-08T13:57:56+0100] [PACMAN] starting full system upgrade
+[2026-12-08T14:12:33+0100] [ALPM] running '00-omarchy-update-guard.hook'...
+[2026-12-10T11:05:19+0100] [PACMAN] Running '/usr/bin/pacman -Syu --noconfirm --overwrite /usr/share/omarchy/*'
+[2026-12-10T11:05:19+0100] [PACMAN] synchronizing package lists
+[2026-12-10T11:05:19+0100] [PACMAN] starting full system upgrade
+[2026-12-10T11:07:32+0100] [ALPM] running '10-linux-modules-pre.hook'...
+[2026-12-13T21:19:16+0100] [ALPM] transaction completed
+";
+    /// `date -d 2026-12-10T11:05:19+0100 +%s`: when the last upgrade above started.
+    const LAST_UPGRADE: i64 = 1_796_897_119;
+
+    fn upgrade(log: &str, now: i64) -> CheckResult {
+        last_upgrade_result(true, Some(log), now, &Thresholds::default())
+    }
+
+    #[test]
+    fn log_time_reads_pacman_timestamps() {
+        assert_eq!(
+            log_time("[2026-12-10T11:05:19+0100] [PACMAN] starting full system upgrade"),
+            Some(LAST_UPGRADE)
+        );
+        // `date -d 2024-02-29T23:59:59-0500 +%s`
+        assert_eq!(
+            log_time("[2024-02-29T23:59:59-0500] x"),
+            Some(1_709_269_199)
+        );
+        assert_eq!(log_time("[1970-01-01T00:00:00+0000] x"), Some(0));
+        for line in [
+            "[2018-01-01 10:22] [PACMAN] starting full system upgrade",
+            "[2026-13-10T11:05:19+0100] month 13",
+            "[2026-12-10T11:05:19Z0100] no offset sign",
+            "[2026-12-10T11:05:1\u{e9}+0100] not a digit",
+            "full system upgrade",
+            "",
+        ] {
+            assert_eq!(log_time(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn upgrade_reports_days_since_the_last_full_upgrade() {
+        // `date -d 2026-12-15T11:05:19+0100 +%s`: five days later.
+        let r = upgrade(PACMAN_LOG_TAIL, 1_797_329_119);
+        assert_eq!(r.id, "last-system-upgrade");
+        assert_eq!(r.group, "Packages");
+        assert_eq!((r.status, r.explain), (CheckStatus::Ok, ""));
+        assert_eq!(r.message, "Last full system upgrade 5 days ago");
+        assert_eq!(r.detail, "");
+
+        let soon = upgrade(PACMAN_LOG_TAIL, LAST_UPGRADE + 3600);
+        assert_eq!(soon.message, "Last full system upgrade less than a day ago");
+        let one = upgrade(PACMAN_LOG_TAIL, LAST_UPGRADE + DAY);
+        assert_eq!(one.message, "Last full system upgrade 1 day ago");
+        let clock_set_back = upgrade(PACMAN_LOG_TAIL, LAST_UPGRADE - 5 * DAY);
+        assert_eq!(
+            clock_set_back.message,
+            "Last full system upgrade less than a day ago"
+        );
+    }
+
+    /// A 30-day upgrade limit, so the boundary does not depend on the default.
+    fn thirty_days() -> Thresholds {
+        Thresholds {
+            upgrade_warn_days: 30,
+            ..Thresholds::default()
+        }
+    }
+
+    #[test]
+    fn upgrade_warns_past_the_threshold() {
+        // `date -d 2027-01-10T11:05:19+0100 +%s`: 31 days after the upgrade.
+        let late = last_upgrade_result(true, Some(PACMAN_LOG_TAIL), 1_799_575_519, &thirty_days());
+        assert_eq!(late.status, CheckStatus::Warn);
+        assert_eq!(late.message, "Last full system upgrade 31 days ago");
+        assert!(late.explain.contains("rolling release"), "{}", late.explain);
+        // One second earlier it is 30 full days: not past a 30-day limit.
+        let edge = last_upgrade_result(true, Some(PACMAN_LOG_TAIL), 1_799_575_518, &thirty_days());
+        assert_eq!(edge.status, CheckStatus::Ok);
+        assert_eq!(edge.message, "Last full system upgrade 30 days ago");
+        // 0 disables the warning.
+        let off = Thresholds {
+            upgrade_warn_days: 0,
+            ..Thresholds::default()
+        };
+        let r = last_upgrade_result(true, Some(PACMAN_LOG_TAIL), 1_799_575_519, &off);
+        assert_eq!(r.status, CheckStatus::Ok);
+    }
+
+    #[test]
+    fn upgrade_not_found_is_an_explained_warning() {
+        // A log whose tail starts mid-line and holds only installs, and one
+        // with an upgrade in the old timestamp format, which is not read.
+        for log in [
+            "full system upgrade\n[2026-12-13T21:19:16+0100] [ALPM] transaction completed\n",
+            "[2018-01-01 10:22] [PACMAN] starting full system upgrade\n",
+            "",
+        ] {
+            let r = upgrade(log, LAST_UPGRADE);
+            assert_eq!(r.status, CheckStatus::Warn, "{log}");
+            assert_eq!(r.message, "No full system upgrade found in pacman log");
+            assert!(r.explain.contains("freshly installed"), "{}", r.explain);
+        }
+        let late = last_upgrade_result(true, Some(PACMAN_LOG_TAIL), 1_799_575_519, &thirty_days());
+        assert_ne!(upgrade("", 0).explain, late.explain);
+    }
+
+    #[test]
+    fn upgrade_skips_without_pacman_or_log() {
+        let t = Thresholds::default();
+        let r = last_upgrade_result(false, Some(PACMAN_LOG_TAIL), LAST_UPGRADE, &t);
+        assert_eq!((r.status, r.explain), (CheckStatus::Skip, ""));
+        assert_eq!(r.message, "pacman not available");
+        let r = last_upgrade_result(true, None, LAST_UPGRADE, &t);
+        assert_eq!((r.status, r.explain), (CheckStatus::Skip, ""));
+        assert_eq!(r.message, "pacman log not readable");
     }
 }

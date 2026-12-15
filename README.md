@@ -43,6 +43,7 @@ Packages
   ✓ pacman log exists
   ✓ No orphan packages
   ✓ No pending .pacnew/.pacsave files
+  ✓ Last full system upgrade 5 days ago
 
 Desktop
   ✓ Wayland session detected
@@ -53,7 +54,7 @@ Desktop
 
 Summary
   Status: FAIL
-  Checks: 16 ok, 1 warning, 1 failure
+  Checks: 17 ok, 1 warning, 1 failure
 ```
 
 Output is colorized when writing to a terminal, and plain when piped or when
@@ -97,6 +98,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | Packages | `pacman-log`              | `/var/log/pacman.log` exists and is readable                         |
 | Packages | `orphan-packages`         | Orphans via libalpm or `pacman -Qdtq` (SKIP without pacman or when pacman fails) |
 | Packages | `pacnew-files`            | `*.pacnew` / `*.pacsave` files under `/etc` (WARN = configs awaiting review; unreadable directories are skipped; SKIP without pacman) |
+| Packages | `last-system-upgrade`     | Days since the last `starting full system upgrade` in the last 4 MiB of `/var/log/pacman.log` (WARN after 30 days; SKIP without pacman or a readable log) |
 | Desktop  | `wayland-session`         | `XDG_SESSION_TYPE=wayland`                                            |
 | Desktop  | `hyprland-socket`         | Hyprland IPC socket exists (SKIP when not running Hyprland)          |
 | Desktop  | `hyprland-config-errors`  | `hyprctl configerrors` reports no errors (FAIL lists them; SKIP when Hyprland or `hyprctl` is not available) |
@@ -219,6 +221,7 @@ disk_fail_gb = 2           # FAIL when / has less free space than this
 boot_warn_mb = 300         # WARN when a separate /boot has less free space than this
 boot_fail_mb = 100         # FAIL when a separate /boot has less free space than this
 memory_warn_percent = 10   # WARN when less than this % of memory is available
+upgrade_warn_days = 30     # WARN when the last full system upgrade is older than this many days
 
 [checks]
 # <check-id> = "off" | "warn" | "fail"
@@ -231,10 +234,10 @@ waybar-scripts = "warn"
 
 Rules:
 
-- `[thresholds]` set the limits used by the root and boot disk space and memory
-  checks. A threshold of `0` disables that level, and a fail limit must not
-  exceed its warn limit. The boot limits only apply when `/boot` is a separate
-  filesystem.
+- `[thresholds]` set the limits used by the root and boot disk space, memory
+  and last system upgrade checks. A threshold of `0` disables that level, and
+  a fail limit must not exceed its warn limit. The boot limits only apply when
+  `/boot` is a separate filesystem.
 - `[checks]` maps a check ID (see [Checks](#checks), or run `osdoctor checks`)
   to a mode. `warn` and
   `fail` only affect results that are already WARN or FAIL; OK and SKIP rows are

@@ -125,6 +125,20 @@ pub fn read_file(path: &str, max_bytes: usize) -> Option<String> {
     )
 }
 
+/// Read the last `max_bytes` of `path` (all of it when smaller) as a UTF-8
+/// (lossy) string, or None on error. The first line is cut when the file is
+/// larger than `max_bytes`.
+pub fn read_tail(path: &str, max_bytes: u64) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(max_bytes)))
+        .ok()?;
+    let mut buf = Vec::new();
+    f.take(max_bytes).read_to_end(&mut buf).ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
 /// Expand a POSIX glob pattern via libc::glob (the matcher Hyprland's own
 /// `source =` globbing uses). Returns
 /// matched paths (empty on GLOB_NOMATCH or error).
@@ -245,6 +259,20 @@ mod tests {
         assert!(path_writable(dir.to_str().unwrap()));
         let content = read_file(fp, 1024).unwrap();
         assert_eq!(content, "hello from osdoctor\n");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn read_tail_returns_the_end_of_a_file() {
+        let dir = unique_dir("tail");
+        let file = dir.join("log");
+        std::fs::write(&file, "first line\nsecond line\n").unwrap();
+        let fp = file.to_str().unwrap();
+        assert_eq!(read_tail(fp, 12).unwrap(), "second line\n");
+        assert_eq!(read_tail(fp, 1024).unwrap(), "first line\nsecond line\n");
+        assert_eq!(read_tail(dir.join("missing").to_str().unwrap(), 12), None);
+        // A directory cannot be read as a file.
+        assert_eq!(read_tail(dir.to_str().unwrap(), 12), None);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

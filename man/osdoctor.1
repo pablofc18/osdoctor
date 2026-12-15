@@ -30,7 +30,8 @@ audio services).
 .TP
 .B packages
 Run only the package checks (pacman lock, log, orphans, pending
-\&.pacnew and .pacsave files under /etc).
+\&.pacnew and .pacsave files under /etc, days since the last full system
+upgrade).
 .TP
 .B desktop
 Run only the desktop checks (Wayland session, Hyprland socket, Hyprland
@@ -110,6 +111,7 @@ disk_fail_gb = 2           # FAIL when / has less free space than this
 boot_warn_mb = 300         # WARN when a separate /boot has less free space than this
 boot_fail_mb = 100         # FAIL when a separate /boot has less free space than this
 memory_warn_percent = 10   # WARN when less than this % of memory is available
+upgrade_warn_days = 30     # WARN when the last full system upgrade is older than this many days
 
 [checks]
 # <check-id> = "off" | "warn" | "fail"
@@ -144,9 +146,11 @@ keys and their defaults are:
 .B boot_warn_mb
 (300),
 .B boot_fail_mb
-(100), and
+(100),
 .B memory_warn_percent
-(10). A threshold of 0 disables that level, and a fail value must not exceed
+(10), and
+.B upgrade_warn_days
+(30). A threshold of 0 disables that level, and a fail value must not exceed
 its warn value. The boot thresholds only apply when
 .I /boot
 is a separate filesystem.
@@ -228,7 +232,8 @@ point at local scripts must exist. JSONC comments are ignored.
 Presence indicates a locked pacman database.
 .TP
 .I /var/log/pacman.log
-Checked for existence and readability.
+Checked for existence and readability. Its last 4 MiB are searched for the
+start of the last full system upgrade.
 .SH EXAMPLES
 .TP
 Run all checks:

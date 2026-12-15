@@ -1,7 +1,7 @@
 {
   "status": "fail",
   "summary": {
-    "ok": 16,
+    "ok": 17,
     "warn": 1,
     "fail": 1,
     "skip": 0
@@ -85,6 +85,11 @@
           "id": "pacnew-files",
           "status": "ok",
           "message": "No pending .pacnew/.pacsave files"
+        },
+        {
+          "id": "last-system-upgrade",
+          "status": "ok",
+          "message": "Last full system upgrade 5 days ago"
         }
       ]
     },
