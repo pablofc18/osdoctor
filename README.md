@@ -52,10 +52,11 @@ Desktop
   ✓ No Hyprland config errors
   ! Hyprland bind references missing command: ghostty
   ✗ Waybar config references missing script: ~/.config/waybar/scripts/battery
+  ✓ xdg-desktop-portal and its Hyprland backend are ready
 
 Summary
   Status: FAIL
-  Checks: 18 ok, 1 warning, 1 failure
+  Checks: 19 ok, 1 warning, 1 failure
 ```
 
 Output is colorized when writing to a terminal, and plain when piped or when
@@ -106,6 +107,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | Desktop  | `hyprland-config-errors`  | `hyprctl configerrors` reports no errors (FAIL lists them; SKIP when Hyprland or `hyprctl` is not available) |
 | Desktop  | `hyprland-binds`          | The program of each `exec` bind resolves to an executable (follows `source =` includes, expands `$variables`) |
 | Desktop  | `waybar-scripts`          | Local scripts run by Waybar command fields (`exec`, `exec-*`, `on-*`) exist |
+| Desktop  | `xdg-portal`              | `xdg-desktop-portal`, and `xdg-desktop-portal-hyprland` under Hyprland, are installed and have not failed or been skipped, via `systemctl --user show`; a portal not started yet is fine, D-Bus starts it on demand (SKIP outside a graphical session, without a user session, or without the portal outside Hyprland) |
 
 ---
 

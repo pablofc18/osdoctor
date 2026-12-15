@@ -35,7 +35,7 @@ upgrade).
 .TP
 .B desktop
 Run only the desktop checks (Wayland session, Hyprland socket, Hyprland
-config errors, Hyprland bind commands, Waybar scripts).
+config errors, Hyprland bind commands, Waybar scripts, desktop portals).
 .TP
 .B checks
 List every check ID with its group and a one-line description, in report
@@ -192,10 +192,12 @@ Invalid usage or an internal/tooling error.
 .SH ENVIRONMENT
 .TP
 .B XDG_SESSION_TYPE
-Inspected by the Wayland session check.
+Inspected by the Wayland session check; the portal check runs only in a
+Wayland or X11 session, or under Hyprland.
 .TP
 .B HYPRLAND_INSTANCE_SIGNATURE ", " XDG_RUNTIME_DIR
-Used to locate the Hyprland IPC socket.
+Used to locate the Hyprland IPC socket. Under Hyprland the portal check also
+expects the Hyprland portal backend.
 .TP
 .B XDG_CONFIG_HOME
 Directory holding the Hyprland and Waybar configuration files when set to an

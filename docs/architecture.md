@@ -15,7 +15,7 @@ The library exists so the integration tests under [`tests/`](../tests/) can call
 | [`checks/coredumps.rs`](../src/checks/coredumps.rs) | recent crashes for the System group through `coredumpctl`, kept apart so `system.rs` never runs a subprocess |
 | [`checks/services.rs`](../src/checks/services.rs) | failed system and user units through `systemctl`, and the PipeWire audio units through `systemctl --user show`; `services_sdbus.rs` is the optional sd-bus backend for the failed units |
 | [`checks/packages.rs`](../src/checks/packages.rs) | pacman lock, log, orphans, `.pacnew`/`.pacsave`, days since the last full upgrade from the end of `pacman.log`; `packages_alpm.rs` is the optional libalpm backend |
-| [`checks/desktop/`](../src/checks/desktop/) | `mod.rs`: Wayland, Hyprland socket and `hyprctl configerrors`; `hypr.rs`: exec binds through `source =` includes; `waybar.rs`: scripts in Waybar command fields |
+| [`checks/desktop/`](../src/checks/desktop/) | `mod.rs`: Wayland, Hyprland socket and `hyprctl configerrors`; `hypr.rs`: exec binds through `source =` includes; `waybar.rs`: scripts in Waybar command fields; `portal.rs`: the portal units through `systemctl --user show`, never the portals themselves |
 | [`output/`](../src/output/) | `text.rs` and `json.rs` renderers, and the only functions that write to stdout and stderr |
 | [`util/exec.rs`](../src/util/exec.rs) | the one way to run a subprocess: no shell, stdin `/dev/null`, timeout, process-group kill |
 | [`util/fs.rs`](../src/util/fs.rs) | access predicates, PATH lookup, `~` and XDG resolution, bounded file reads, glob |

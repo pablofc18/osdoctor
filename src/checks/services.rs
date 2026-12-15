@@ -219,23 +219,33 @@ responding, often because the system is overloaded or a session daemon is stuck.
 /// One unit's block in `systemctl show --property=...` output. A property
 /// that was not asked for stays empty.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct UnitState {
-    id: String,
+pub(crate) struct UnitState {
+    pub(crate) id: String,
     /// LoadState: `loaded`, `not-found`, `masked`, ...
-    load: String,
+    pub(crate) load: String,
     /// ActiveState: `active`, `inactive`, `failed`, `activating`, ...
-    active: String,
+    pub(crate) active: String,
+    /// ConditionResult: `yes` or `no` for the last start attempt.
+    pub(crate) condition_result: String,
+    /// ConditionTimestampMonotonic: `0` until a start was attempted.
+    pub(crate) condition_timestamp: String,
 }
 
 impl UnitState {
-    fn running(&self) -> bool {
+    pub(crate) fn running(&self) -> bool {
         RUNNING.contains(&self.active.as_str())
+    }
+
+    /// Whether systemd tried to start the unit and skipped it because a
+    /// start condition (such as `ConditionEnvironment=`) was not met.
+    pub(crate) fn condition_failed(&self) -> bool {
+        self.condition_result == "no" && !matches!(self.condition_timestamp.as_str(), "" | "0")
     }
 }
 
 /// Parse `systemctl show` output: one block of KEY=VALUE lines per unit,
 /// blocks separated by blank lines. Keys it does not know are ignored.
-fn parse_show(out: &str) -> Vec<UnitState> {
+pub(crate) fn parse_show(out: &str) -> Vec<UnitState> {
     let mut units = Vec::new();
     let mut cur = UnitState::default();
     let mut in_block = false;
@@ -256,6 +266,8 @@ fn parse_show(out: &str) -> Vec<UnitState> {
             "Id" => cur.id = value.to_string(),
             "LoadState" => cur.load = value.to_string(),
             "ActiveState" => cur.active = value.to_string(),
+            "ConditionResult" => cur.condition_result = value.to_string(),
+            "ConditionTimestampMonotonic" => cur.condition_timestamp = value.to_string(),
             _ => {}
         }
     }
@@ -266,7 +278,7 @@ fn parse_show(out: &str) -> Vec<UnitState> {
 }
 
 /// The block of the unit named `id`, if systemctl reported one.
-fn find_unit<'a>(units: &'a [UnitState], id: &str) -> Option<&'a UnitState> {
+pub(crate) fn find_unit<'a>(units: &'a [UnitState], id: &str) -> Option<&'a UnitState> {
     units.iter().find(|u| u.id == id)
 }
 
@@ -641,6 +653,19 @@ Id=pipewire-pulse.service\nLoadState=loaded\nActiveState=active\n";
             ),
             ("b.socket", "not-found", "inactive")
         );
+    }
+
+    #[test]
+    fn parse_show_reads_start_conditions() {
+        // As systemctl shows a unit skipped by ConditionEnvironment=, one
+        // never started, and one that started.
+        let units = parse_show(
+            "Id=a.service\nLoadState=loaded\nActiveState=inactive\nConditionResult=no\nConditionTimestampMonotonic=9123456\n\n\
+Id=b.service\nLoadState=loaded\nActiveState=inactive\nConditionResult=no\nConditionTimestampMonotonic=0\n\n\
+Id=c.service\nLoadState=loaded\nActiveState=active\nConditionResult=yes\nConditionTimestampMonotonic=22380776\n",
+        );
+        let failed: Vec<bool> = units.iter().map(UnitState::condition_failed).collect();
+        assert_eq!(failed, [true, false, false]);
     }
 
     #[test]

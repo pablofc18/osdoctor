@@ -464,7 +464,7 @@ fn recent_coredumps_reports_crashes() {
 
 /// Desktop checks other than hyprland-config-errors, turned off so the
 /// result does not depend on the host's session or configs.
-const ONLY_CONFIG_ERRORS: &str = "[checks]\nwayland-session = \"off\"\nhyprland-socket = \"off\"\nhyprland-binds = \"off\"\nwaybar-scripts = \"off\"\n";
+const ONLY_CONFIG_ERRORS: &str = "[checks]\nwayland-session = \"off\"\nhyprland-socket = \"off\"\nhyprland-binds = \"off\"\nwaybar-scripts = \"off\"\nxdg-portal = \"off\"\n";
 
 /// Run `osdoctor desktop --json` with a fake `hyprctl` whose body is
 /// `script`, under a Hyprland instance signature. Returns the output and how
@@ -582,7 +582,7 @@ fn checks_lists_every_check_by_group() {
         "{s}"
     );
     let lines = s.lines().filter(|l| l.starts_with("  ")).count();
-    assert_eq!(lines, 20, "{s}");
+    assert_eq!(lines, 21, "{s}");
 }
 
 #[test]
@@ -597,7 +597,7 @@ fn checks_json_lists_id_group_and_description() {
         ),
         "{s}"
     );
-    assert_eq!(json_ids(&s).len(), 20, "{s}");
+    assert_eq!(json_ids(&s).len(), 21, "{s}");
 }
 
 /// Listing the checks is how a user fixes a config with a bad check id, so
@@ -723,4 +723,47 @@ fn only_composes_with_strict_and_explain() {
         explained.starts_with("System\n  ! Low available memory"),
         "{explained}"
     );
+}
+
+/// xdg-portal asks the user manager about both portal units with a fixed
+/// argument list and warns when the Hyprland backend is missing.
+#[test]
+fn xdg_portal_reports_a_missing_hyprland_backend() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin_dir = TempDir::new();
+    let fake = bin_dir.join("systemctl");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\n\
+         [ \"$*\" = '--user show --property=Id,LoadState,ActiveState,ConditionResult,ConditionTimestampMonotonic xdg-desktop-portal.service xdg-desktop-portal-hyprland.service' ] || exit 9\n\
+         printf 'Id=xdg-desktop-portal.service\\nLoadState=loaded\\nActiveState=active\\nConditionResult=yes\\nConditionTimestampMonotonic=22380776\\n\\n'\n\
+         printf 'Id=xdg-desktop-portal-hyprland.service\\nLoadState=not-found\\nActiveState=inactive\\nConditionResult=no\\nConditionTimestampMonotonic=0\\n'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin_dir.display());
+
+    let (home, file) = config_home_with(
+        "[checks]\nwayland-session = \"off\"\nhyprland-socket = \"off\"\nhyprland-config-errors = \"off\"\nhyprland-binds = \"off\"\nwaybar-scripts = \"off\"\n",
+    );
+    let out = bin_in(&home)
+        .env("PATH", path)
+        .env("XDG_SESSION_TYPE", "wayland")
+        .env("HYPRLAND_INSTANCE_SIGNATURE", "osd_test_sig")
+        .args(["desktop", "--json", "--config"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(json_ids(&s), ["xdg-portal"], "{s}");
+    assert!(
+        s.contains("\"message\": \"xdg-desktop-portal-hyprland is not available\""),
+        "{s}"
+    );
+    assert!(
+        s.contains("\"detail\": \"xdg-desktop-portal-hyprland.service (not installed)\""),
+        "{s}"
+    );
+    assert_eq!(out.status.code(), Some(1), "{s}");
 }

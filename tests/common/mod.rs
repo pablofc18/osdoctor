@@ -129,5 +129,12 @@ pub fn sample_results() -> Vec<CheckResult> {
             "",
             "Explanation.",
         ),
+        CheckResult::new(
+            "xdg-portal",
+            "Desktop",
+            Ok,
+            "xdg-desktop-portal and its Hyprland backend are ready",
+            "",
+        ),
     ]
 }
