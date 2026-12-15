@@ -18,7 +18,7 @@ pub enum Mode {
     Fail,
 }
 
-/// Limits used by the system checks.
+/// Limits used by the checks that compare a reading with a threshold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Thresholds {
     /// WARN when / has less free space than this many GB.
@@ -31,6 +31,8 @@ pub struct Thresholds {
     pub boot_fail_mb: u64,
     /// WARN when less than this percentage of memory is available.
     pub memory_warn_percent: u64,
+    /// WARN when the last full system upgrade is older than this many days.
+    pub upgrade_warn_days: u64,
 }
 
 impl Default for Thresholds {
@@ -45,6 +47,7 @@ impl Default for Thresholds {
             boot_warn_mb: 300,
             boot_fail_mb: 100,
             memory_warn_percent: 10,
+            upgrade_warn_days: 30,
         }
     }
 }
@@ -87,6 +90,7 @@ struct RawThresholds {
     boot_warn_mb: Option<Spanned<u64>>,
     boot_fail_mb: Option<Spanned<u64>>,
     memory_warn_percent: Option<Spanned<u64>>,
+    upgrade_warn_days: Option<Spanned<u64>>,
 }
 
 /// 1-based line number of byte offset `pos` in `text`.
@@ -122,6 +126,9 @@ impl Config {
             }
             if let Some(v) = &t.boot_fail_mb {
                 th.boot_fail_mb = *v.get_ref();
+            }
+            if let Some(v) = &t.upgrade_warn_days {
+                th.upgrade_warn_days = *v.get_ref();
             }
             for (fail_key, fail, fail_raw, warn_key, warn, warn_raw) in [
                 (
@@ -263,7 +270,8 @@ mod tests {
                 disk_fail_gb: 2,
                 boot_warn_mb: 300,
                 boot_fail_mb: 100,
-                memory_warn_percent: 10
+                memory_warn_percent: 10,
+                upgrade_warn_days: 30
             }
         );
     }
@@ -271,7 +279,7 @@ mod tests {
     #[test]
     fn thresholds_parse() {
         let c = Config::parse(
-            "[thresholds]\ndisk_warn_gb = 50\ndisk_fail_gb = 5\nboot_warn_mb = 500\nboot_fail_mb = 0\nmemory_warn_percent = 20\n",
+            "[thresholds]\ndisk_warn_gb = 50\ndisk_fail_gb = 5\nboot_warn_mb = 500\nboot_fail_mb = 0\nmemory_warn_percent = 20\nupgrade_warn_days = 7\n",
             P,
         )
         .unwrap();
@@ -282,7 +290,8 @@ mod tests {
                 disk_fail_gb: 5,
                 boot_warn_mb: 500,
                 boot_fail_mb: 0,
-                memory_warn_percent: 20
+                memory_warn_percent: 20,
+                upgrade_warn_days: 7
             }
         );
         // Partial tables keep the other defaults.

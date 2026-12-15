@@ -79,6 +79,13 @@ pub fn sample_results() -> Vec<CheckResult> {
             "",
         ),
         CheckResult::new(
+            "last-system-upgrade",
+            "Packages",
+            Ok,
+            "Last full system upgrade 5 days ago",
+            "",
+        ),
+        CheckResult::new(
             "wayland-session",
             "Desktop",
             Ok,
