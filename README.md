@@ -32,6 +32,7 @@ System
   ✓ Boot partition has 1736 MB free
   ✓ /tmp is writable
   ✓ Memory: 26792 MB available of 31956 MB
+  ✓ No crashes in the last 24 hours
 
 Services
   ✓ No failed system services
@@ -54,7 +55,7 @@ Desktop
 
 Summary
   Status: FAIL
-  Checks: 17 ok, 1 warning, 1 failure
+  Checks: 18 ok, 1 warning, 1 failure
 ```
 
 Output is colorized when writing to a terminal, and plain when piped or when
@@ -91,6 +92,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | System   | `boot-disk-space`         | Free space on `/boot` (WARN < 300 MB, FAIL < 100 MB; SKIP when `/boot` is missing or on the root filesystem) |
 | System   | `tmp-writable`            | `/tmp` is writable                                                   |
 | System   | `memory-info`             | `/proc/meminfo` (WARN when < 10% available)                          |
+| System   | `recent-coredumps`        | Crashes in the last 24 hours visible to your user, via `coredumpctl` (WARN lists the programs; SKIP without `coredumpctl`) |
 | Services | `failed-system-services`  | Failed system units, via sd-bus or `systemctl --failed`              |
 | Services | `failed-user-services`    | Failed user units, via sd-bus or `systemctl --user --failed` (SKIP without a user session) |
 | Services | `audio-stack`             | PipeWire, WirePlumber and, when installed, pipewire-pulse user services are running or waiting on their socket, via `systemctl --user show` (WARN lists the units that are not; SKIP without a user session or PipeWire) |

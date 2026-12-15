@@ -1,7 +1,7 @@
 {
   "status": "fail",
   "summary": {
-    "ok": 17,
+    "ok": 18,
     "warn": 1,
     "fail": 1,
     "skip": 0
@@ -40,6 +40,11 @@
           "id": "memory-info",
           "status": "ok",
           "message": "Memory: 26792 MB available of 31956 MB"
+        },
+        {
+          "id": "recent-coredumps",
+          "status": "ok",
+          "message": "No crashes in the last 24 hours"
         }
       ]
     },

@@ -6,6 +6,7 @@ System
   ✓ Boot partition has 1736 MB free
   ✓ /tmp is writable
   ✓ Memory: 26792 MB available of 31956 MB
+  ✓ No crashes in the last 24 hours
 
 Services
   ✓ No failed system services
@@ -28,4 +29,4 @@ Desktop
 
 Summary
   Status: FAIL
-  Checks: 17 ok, 1 warning, 1 failure
+  Checks: 18 ok, 1 warning, 1 failure

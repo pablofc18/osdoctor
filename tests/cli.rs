@@ -60,7 +60,7 @@ fn bin_in(home: &Path) -> Command {
 }
 
 const SYSTEM_OFF_EXCEPT_TMP: &str =
-    "[checks]\nkernel-version = \"off\"\nkernel-modules-match = \"off\"\nroot-disk-space = \"off\"\nboot-disk-space = \"off\"\nmemory-info = \"off\"\n";
+    "[checks]\nkernel-version = \"off\"\nkernel-modules-match = \"off\"\nroot-disk-space = \"off\"\nboot-disk-space = \"off\"\nmemory-info = \"off\"\nrecent-coredumps = \"off\"\n";
 
 #[test]
 fn version_prints_exact_line() {
@@ -425,6 +425,43 @@ fn audio_stack_reports_units_not_running() {
     assert_eq!(out.status.code(), Some(1), "{s}");
 }
 
+/// recent-coredumps lists the last 24 hours with a fixed argument list and
+/// warns about each crashed program.
+#[test]
+fn recent_coredumps_reports_crashes() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin_dir = TempDir::new();
+    let fake = bin_dir.join("coredumpctl");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\n\
+         [ \"$*\" = '--no-pager --no-legend --since=-24h list' ] || exit 9\n\
+         echo 'Mon 2026-12-14 18:27:27 CET 27089 1000 1000 SIGSEGV present /usr/bin/waybar 2.1M'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin_dir.display());
+
+    let (home, file) = config_home_with(
+        "[checks]\nkernel-version = \"off\"\nkernel-modules-match = \"off\"\nroot-disk-space = \"off\"\nboot-disk-space = \"off\"\ntmp-writable = \"off\"\nmemory-info = \"off\"\n",
+    );
+    let out = bin_in(&home)
+        .env("PATH", path)
+        .args(["system", "--json", "--config"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(json_ids(&s), ["recent-coredumps"], "{s}");
+    assert!(
+        s.contains("\"message\": \"1 crash in the last 24 hours\""),
+        "{s}"
+    );
+    assert!(s.contains("\"detail\": \"/usr/bin/waybar\""), "{s}");
+    assert_eq!(out.status.code(), Some(1), "{s}");
+}
+
 /// Desktop checks other than hyprland-config-errors, turned off so the
 /// result does not depend on the host's session or configs.
 const ONLY_CONFIG_ERRORS: &str = "[checks]\nwayland-session = \"off\"\nhyprland-socket = \"off\"\nhyprland-binds = \"off\"\nwaybar-scripts = \"off\"\n";
@@ -545,7 +582,7 @@ fn checks_lists_every_check_by_group() {
         "{s}"
     );
     let lines = s.lines().filter(|l| l.starts_with("  ")).count();
-    assert_eq!(lines, 19, "{s}");
+    assert_eq!(lines, 20, "{s}");
 }
 
 #[test]
@@ -560,7 +597,7 @@ fn checks_json_lists_id_group_and_description() {
         ),
         "{s}"
     );
-    assert_eq!(json_ids(&s).len(), 19, "{s}");
+    assert_eq!(json_ids(&s).len(), 20, "{s}");
 }
 
 /// Listing the checks is how a user fixes a config with a bad check id, so
