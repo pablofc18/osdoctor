@@ -213,10 +213,7 @@ mod tests {
     // always emit a known number of rows (System=7, Services=3, Packages=5);
     // the Desktop group emits four one-row checks (Wayland, socket, config
     // errors, portal) plus host-dependent bind/script rows (>=1 each), so its
-    // total is host-dependent and only
-    // bounded below. (The plan's original exact "== 13" assertion only holds on
-    // a host with no Hyprland/Waybar config; this machine has both, so we assert
-    // the host-independent contract instead.)
+    // total is host-dependent and only bounded below.
     #[test]
     fn run_all_emits_four_groups_in_order() {
         // run_all's desktop checks read HOME / XDG_* via the environment; hold

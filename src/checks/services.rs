@@ -220,19 +220,19 @@ responding, often because the system is overloaded or a session daemon is stuck.
 /// that was not asked for stays empty.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct UnitState {
-    pub(crate) id: String,
+    id: String,
     /// LoadState: `loaded`, `not-found`, `masked`, ...
     pub(crate) load: String,
     /// ActiveState: `active`, `inactive`, `failed`, `activating`, ...
     pub(crate) active: String,
     /// ConditionResult: `yes` or `no` for the last start attempt.
-    pub(crate) condition_result: String,
+    condition_result: String,
     /// ConditionTimestampMonotonic: `0` until a start was attempted.
-    pub(crate) condition_timestamp: String,
+    condition_timestamp: String,
 }
 
 impl UnitState {
-    pub(crate) fn running(&self) -> bool {
+    fn running(&self) -> bool {
         RUNNING.contains(&self.active.as_str())
     }
 

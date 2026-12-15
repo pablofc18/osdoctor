@@ -153,8 +153,8 @@ Arch). The sd-bus backend is tried first and falls back to `systemctl` at
 runtime if the system bus is unavailable, so a binary built this way still
 behaves sensibly on hosts without a reachable bus.
 
-The audio-stack check runs `systemctl --user show` in both builds: the sd-bus
-backend covers only the failed-unit queries.
+The audio-stack and xdg-portal checks run `systemctl --user show` in both builds:
+the sd-bus backend covers only the failed-unit queries.
 
 For the orphan-package check, you can likewise read the local pacman database
 directly via libalpm instead of shelling out to `pacman -Qdtq`:
