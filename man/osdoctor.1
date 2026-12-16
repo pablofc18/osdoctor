@@ -224,7 +224,10 @@ Parsed for \fBexec\fR bind commands, including any files pulled in with
 Hyprland \fB$variables\fR and environment variables are expanded, and the
 program each command runs (as \fBsh \-c\fR would, after any
 \fINAME\fR=\fIvalue\fR prefixes) must resolve to an executable. Commands that
-start with a shell builtin or operator are not checked.
+start with a shell builtin or operator are not checked. When
+.I $XDG_CONFIG_HOME/hypr/hyprland.lua
+exists, Hyprland loads it instead of hyprland.conf, so the check is skipped: Lua is a
+program and osdoctor never runs it.
 .TP
 .I $XDG_CONFIG_HOME/waybar/config.jsonc ", " $XDG_CONFIG_HOME/waybar/config
 The programs of command fields (\fBexec\fR, \fBexec\-*\fR, \fBon\-*\fR) that

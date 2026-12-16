@@ -107,7 +107,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | Desktop  | `wayland-session`         | `XDG_SESSION_TYPE=wayland`                                            |
 | Desktop  | `hyprland-socket`         | Hyprland IPC socket exists (SKIP when not running Hyprland)          |
 | Desktop  | `hyprland-config-errors`  | `hyprctl configerrors` reports no errors (FAIL lists them; SKIP when Hyprland or `hyprctl` is not available) |
-| Desktop  | `hyprland-binds`          | The program of each `exec` bind resolves to an executable (follows `source =` includes, expands `$variables`) |
+| Desktop  | `hyprland-binds`          | The program of each `exec` bind resolves to an executable (follows `source =` includes, expands `$variables`); SKIP when `hyprland.lua` exists, because Hyprland then ignores `hyprland.conf` and Lua is not run |
 | Desktop  | `waybar-scripts`          | Local scripts run by Waybar command fields (`exec`, `exec-*`, `on-*`) exist |
 | Desktop  | `xdg-portal`              | `xdg-desktop-portal`, and `xdg-desktop-portal-hyprland` under Hyprland, are installed and have not failed or been skipped, via `systemctl --user show`; a portal not started yet is fine, D-Bus starts it on demand (SKIP outside a graphical session, without a user session, or without the portal outside Hyprland) |
 

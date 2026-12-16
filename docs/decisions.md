@@ -53,6 +53,13 @@ A check whose tool times out reports WARN ("did not respond"), not SKIP, because
 - systemd-timedated is never asked, over sd-bus or through `timedatectl`: either call starts the service, and a scan must not start services. The `libsystemd` backend is therefore not used for this check.
 - Only when the clock is not synchronized, `systemctl show` reads the state of a fixed list of time sync services (systemd-timesyncd, chronyd, ntpd, openntpd) to tell a service that has not synchronized yet from no service at all.
 
+## Hyprland Lua configs
+
+- Hyprland 0.55+ loads `$XDG_CONFIG_HOME/hypr/hyprland.lua` when it exists and `hyprland.conf` only otherwise; 0.57 no longer supports `.conf`. `hyprland-binds` therefore reports SKIP ("Hyprland Lua config: bind commands not checked") whenever `hyprland.lua` exists, and scans `hyprland.conf` only without it.
+- Lua is a program, so the commands it binds cannot be read statically; osdoctor never runs it.
+- `hyprctl binds -j` shows only a Lua reference for `exec_cmd` binds, not the command, so it cannot replace the scan.
+- `hyprctl eval` would run code inside the compositor, which a read-only scan must not do.
+
 ## Parked: external check plugins (issue #5)
 
 A design exists (drop-in executables in `$XDG_CONFIG_HOME/osdoctor/checks.d/`, opt-in, never as root, ownership and permission checks like ssh's `authorized_keys`, ID from the file name, `status<TAB>message[<TAB>detail]` output, 5 s timeout, 64 KiB output cap, control characters stripped).

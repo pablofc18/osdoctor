@@ -264,6 +264,19 @@ pub fn scan_binds(root_path: &str) -> BindScan {
 }
 
 pub fn check_binds(results: &mut Vec<CheckResult>) {
+    // Hyprland 0.55+ loads hyprland.lua when it exists and hyprland.conf only
+    // otherwise, so a .conf next to a .lua is a file Hyprland ignores.
+    let lua = join_path(&config_home(), "hypr/hyprland.lua");
+    if file_exists(&lua) {
+        results.push(CheckResult::new(
+            "hyprland-binds",
+            GROUP,
+            CheckStatus::Skip,
+            "Hyprland Lua config: bind commands not checked",
+            display_path(&lua),
+        ));
+        return;
+    }
     let cfg = join_path(&config_home(), "hypr/hyprland.conf");
     if !file_exists(&cfg) {
         results.push(CheckResult::new(
@@ -303,7 +316,7 @@ pub fn check_binds(results: &mut Vec<CheckResult>) {
             CheckStatus::Warn,
             format!("Hyprland bind references missing command: {m}"),
             "",
-            "A key binding in your Hyprland config (hyprland.conf or a file it sources) runs \
+            "A key binding in your Hyprland config (hyprland.conf or a file it sources; a hyprland.lua config is not read) runs \
 a program that was not found on PATH or at the path given, so the key likely does nothing. \
 Check that the program is installed and spelled correctly, including any $variable that \
 expands to it.",
@@ -316,6 +329,54 @@ mod tests {
     use super::*;
     use crate::unique_dir;
     use std::io::Write;
+
+    fn binds_with(files: &[(&str, &str)]) -> Vec<CheckResult> {
+        let _g = crate::ENV_MUTEX.lock().unwrap();
+        let dir = unique_dir("binds_cfg");
+        std::fs::create_dir_all(dir.join("hypr")).unwrap();
+        for (name, body) in files {
+            std::fs::write(dir.join("hypr").join(name), body).unwrap();
+        }
+        let saved = std::env::var_os("XDG_CONFIG_HOME");
+        std::env::set_var("XDG_CONFIG_HOME", &dir);
+        let mut r = Vec::new();
+        check_binds(&mut r);
+        match saved {
+            Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+            None => std::env::remove_var("XDG_CONFIG_HOME"),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+        r
+    }
+
+    const BAD_CONF: &str = "bind = SUPER, X, exec, osd_bogus_lua_test\n";
+
+    #[test]
+    fn lua_config_skips_even_with_a_conf_beside_it() {
+        let r = binds_with(&[("hyprland.conf", BAD_CONF), ("hyprland.lua", "-- lua\n")]);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].status, CheckStatus::Skip);
+        assert_eq!(
+            r[0].message,
+            "Hyprland Lua config: bind commands not checked"
+        );
+        assert!(r[0].detail.ends_with("hypr/hyprland.lua"));
+    }
+
+    #[test]
+    fn lua_only_config_skips() {
+        let r = binds_with(&[("hyprland.lua", "-- lua\n")]);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].status, CheckStatus::Skip);
+    }
+
+    #[test]
+    fn conf_only_config_is_still_scanned() {
+        let r = binds_with(&[("hyprland.conf", BAD_CONF)]);
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].status, CheckStatus::Warn);
+        assert!(r[0].message.contains("osd_bogus_lua_test"));
+    }
 
     fn write(path: &std::path::Path, content: &str) {
         let mut f = std::fs::File::create(path).unwrap();
