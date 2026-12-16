@@ -5,18 +5,30 @@
 use crate::checks::services::{find_unit, parse_show, UnitState};
 use crate::model::{CheckResult, CheckStatus};
 use crate::util::exec::{run_capture, Exit, DEFAULT_TIMEOUT};
-use crate::util::fs::is_executable_in_path;
+use crate::util::fs::{is_executable_in_path, read_file};
 
 const ID: &str = "xdg-portal";
 const GROUP: &str = "Desktop";
 const PORTAL: &str = "xdg-desktop-portal.service";
 const HYPRLAND_PORTAL: &str = "xdg-desktop-portal-hyprland.service";
 
-const EXPLAIN_UNAVAILABLE: &str = "Desktop portals let apps open file pickers, share the screen \
-and read desktop settings through the compositor. Without xdg-desktop-portal, or without \
-xdg-desktop-portal-hyprland under Hyprland, screen sharing and file dialogs fail in browsers \
-and sandboxed apps such as Flatpaks. The portal package is not installed, or its service is \
-masked.";
+/// Where portal backends install their `*.portal` files.
+const PORTALS_DIR: &str = "/usr/share/xdg-desktop-portal/portals";
+const FILE_CHOOSER: &str = "org.freedesktop.impl.portal.FileChooser";
+/// Bounds for reading the directory: a real one holds a handful of small files.
+const MAX_PORTAL_FILES: usize = 64;
+const MAX_PORTAL_FILE_BYTES: usize = 16 * 1024;
+
+const EXPLAIN_UNAVAILABLE: &str = "Desktop portals let apps share the screen, take screenshots \
+and open file pickers through the compositor. Without xdg-desktop-portal, browsers and \
+sandboxed apps such as Flatpaks cannot use any portal, and without xdg-desktop-portal-hyprland \
+under Hyprland, screen sharing and screenshots fail. The package is not installed, or its \
+service is masked.";
+
+const EXPLAIN_NO_FILE_CHOOSER: &str = "Open and save dialogs in browsers and sandboxed apps such \
+as Flatpaks come from a portal backend that offers FileChooser. The Hyprland backend does not: \
+it covers screen sharing and screenshots only. Under Hyprland the file chooser usually comes \
+from xdg-desktop-portal-gtk, and no installed backend declares it, so file dialogs fail.";
 
 const EXPLAIN_FAILED: &str = "A desktop portal service started and then stopped with an \
 error, so screen sharing and file pickers fail until it runs again. Its status and the user \
@@ -31,6 +43,28 @@ Hyprland starts; until it is, screen sharing does not work.";
 const EXPLAIN_TIMEOUT: &str = "systemctl hung while asking the systemd user manager about the \
 portal services and was stopped. The user manager or the D-Bus session bus is not responding, \
 often because the system is overloaded or a session daemon is stuck.";
+
+/// Whether an installed `*.portal` file in `dir` lists FileChooser in its
+/// `Interfaces=`, or None when the directory cannot be read (then nothing is
+/// known and nothing is blamed). Files are only read: no portal is called,
+/// since a D-Bus call would start it.
+fn file_chooser_installed(dir: &str) -> Option<bool> {
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".portal"))
+        .take(MAX_PORTAL_FILES)
+        .collect();
+    files.sort_by_key(|e| e.file_name());
+    Some(files.iter().any(|e| {
+        let text = read_file(&e.path().to_string_lossy(), MAX_PORTAL_FILE_BYTES);
+        text.is_some_and(|t| {
+            t.lines()
+                .filter_map(|l| l.trim().strip_prefix("Interfaces="))
+                .any(|v| v.split(';').any(|i| i.trim() == FILE_CHOOSER))
+        })
+    }))
+}
 
 /// What is wrong with one portal unit.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -75,8 +109,14 @@ fn state(unit: Option<&UnitState>, p: Problem) -> String {
 /// The xdg-portal row. `graphical` is true in a Wayland or X11 session,
 /// `hyprland` under Hyprland; `systemctl` is None when systemctl is not
 /// installed, else the exit and stdout of `systemctl --user show` on both
-/// portal units.
-fn portal_result(graphical: bool, hyprland: bool, systemctl: Option<(Exit, &str)>) -> CheckResult {
+/// portal units. `file_chooser` is `file_chooser_installed`'s answer, read
+/// only under Hyprland.
+fn portal_result(
+    graphical: bool,
+    hyprland: bool,
+    systemctl: Option<(Exit, &str)>,
+    file_chooser: Option<bool>,
+) -> CheckResult {
     let skip = |message: &str| CheckResult::new(ID, GROUP, CheckStatus::Skip, message, "");
     if !graphical && !hyprland {
         return skip("Portals not checked (no graphical session)");
@@ -111,6 +151,16 @@ fn portal_result(graphical: bool, hyprland: bool, systemctl: Option<(Exit, &str)
         .filter_map(|(unit, name)| problem(find_unit(&units, unit)).map(|p| (unit, name, p)))
         .collect();
     let Some(&(_, name, first)) = found.first() else {
+        if hyprland && file_chooser == Some(false) {
+            return CheckResult::problem(
+                ID,
+                GROUP,
+                CheckStatus::Warn,
+                "No desktop portal provides a file chooser",
+                PORTALS_DIR,
+                EXPLAIN_NO_FILE_CHOOSER,
+            );
+        }
         let message = if hyprland {
             "xdg-desktop-portal and its Hyprland backend are ready"
         } else {
@@ -164,6 +214,9 @@ pub(crate) fn check_portal(results: &mut Vec<CheckResult>) {
         graphical,
         hyprland,
         c.as_ref().map(|c| (c.exit, c.stdout.as_str())),
+        (hyprland && c.is_some())
+            .then(|| file_chooser_installed(PORTALS_DIR))
+            .flatten(),
     ));
 }
 
@@ -201,7 +254,7 @@ Id=xdg-desktop-portal-hyprland.service\nLoadState=loaded\nActiveState=active\nCo
         "LoadState=loaded\nActiveState=inactive\nConditionResult=no\nConditionTimestampMonotonic=22612493";
 
     fn under_hyprland(stdout: &str) -> CheckResult {
-        portal_result(true, true, Some((Exit::Code(0), stdout)))
+        portal_result(true, true, Some((Exit::Code(0), stdout)), Some(true))
     }
 
     #[test]
@@ -228,19 +281,19 @@ Id=xdg-desktop-portal-hyprland.service\nLoadState=loaded\nActiveState=active\nCo
     #[test]
     fn outside_hyprland_only_the_portal_counts() {
         let no_backend = with_unit(BOTH_RUNNING, HYPRLAND_PORTAL, NOT_FOUND);
-        let r = portal_result(true, false, Some((Exit::Code(0), &no_backend)));
+        let r = portal_result(true, false, Some((Exit::Code(0), &no_backend)), None);
         assert_eq!(
             (r.status, r.message.as_str()),
             (CheckStatus::Ok, "xdg-desktop-portal is ready")
         );
 
         let no_portal = with_unit(BOTH_RUNNING, PORTAL, NOT_FOUND);
-        let r = portal_result(true, false, Some((Exit::Code(0), &no_portal)));
+        let r = portal_result(true, false, Some((Exit::Code(0), &no_portal)), None);
         assert_eq!((r.status, r.explain), (CheckStatus::Skip, ""));
         assert_eq!(r.message, "xdg-desktop-portal not available");
 
         let failed = with_unit(BOTH_RUNNING, PORTAL, FAILED);
-        let r = portal_result(true, false, Some((Exit::Code(0), &failed)));
+        let r = portal_result(true, false, Some((Exit::Code(0), &failed)), None);
         assert_eq!(r.status, CheckStatus::Warn);
         assert_eq!(r.message, "xdg-desktop-portal has failed");
     }
@@ -310,12 +363,15 @@ Id=xdg-desktop-portal-hyprland.service\nLoadState=loaded\nActiveState=active\nCo
         let ok = Some((Exit::Code(0), BOTH_RUNNING));
         for (r, message) in [
             (
-                portal_result(false, false, ok),
+                portal_result(false, false, ok, None),
                 "Portals not checked (no graphical session)",
             ),
-            (portal_result(true, true, None), "systemctl not available"),
             (
-                portal_result(true, true, Some((Exit::Code(1), ""))),
+                portal_result(true, true, None, None),
+                "systemctl not available",
+            ),
+            (
+                portal_result(true, true, Some((Exit::Code(1), "")), None),
                 "No systemd user session available",
             ),
         ] {
@@ -326,12 +382,85 @@ Id=xdg-desktop-portal-hyprland.service\nLoadState=loaded\nActiveState=active\nCo
 
     #[test]
     fn timeout_is_an_explained_warning() {
-        let r = portal_result(true, true, Some((Exit::TimedOut, "")));
+        let r = portal_result(true, true, Some((Exit::TimedOut, "")), None);
         assert_eq!(r.status, CheckStatus::Warn);
         assert_eq!(
             r.message,
             "Could not check portals: systemctl did not respond within 5s"
         );
         assert!(r.explain.contains("user manager"), "{}", r.explain);
+    }
+
+    /// A portals directory with the given (file name, content) pairs.
+    fn portals_dir(name: &str, files: &[(&str, &str)]) -> String {
+        let dir =
+            std::env::temp_dir().join(format!("osdoctor-portals-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (f, c) in files {
+            std::fs::write(dir.join(f), c).unwrap();
+        }
+        dir.to_string_lossy().into_owned()
+    }
+
+    // The files as installed by xdg-desktop-portal-hyprland and -gtk.
+    const HYPRLAND_PORTAL_FILE: &str = "[portal]\nDBusName=org.freedesktop.impl.portal.desktop.hyprland\nInterfaces=org.freedesktop.impl.portal.Screenshot;org.freedesktop.impl.portal.ScreenCast;org.freedesktop.impl.portal.GlobalShortcuts;org.freedesktop.impl.portal.InputCapture;\nUseIn=Hyprland\n";
+    const GTK_PORTAL_FILE: &str = "[portal]\nDBusName=org.freedesktop.impl.portal.desktop.gtk\nInterfaces=org.freedesktop.impl.portal.Access;org.freedesktop.impl.portal.FileChooser;org.freedesktop.impl.portal.Settings;\nUseIn=gnome;Hyprland\n";
+
+    #[test]
+    fn file_chooser_is_found_only_when_a_portal_file_lists_it() {
+        let without = portals_dir("without", &[("hyprland.portal", HYPRLAND_PORTAL_FILE)]);
+        assert_eq!(file_chooser_installed(&without), Some(false));
+        let with = portals_dir(
+            "with",
+            &[
+                ("hyprland.portal", HYPRLAND_PORTAL_FILE),
+                ("gtk.portal", GTK_PORTAL_FILE),
+            ],
+        );
+        assert_eq!(file_chooser_installed(&with), Some(true));
+        let stray = portals_dir("stray", &[("notes.txt", GTK_PORTAL_FILE)]);
+        assert_eq!(file_chooser_installed(&stray), Some(false));
+        assert_eq!(
+            file_chooser_installed("/nonexistent/osdoctor-portals"),
+            None
+        );
+    }
+
+    #[test]
+    fn no_file_chooser_under_hyprland_is_an_explained_warning() {
+        let r = portal_result(true, true, Some((Exit::Code(0), BOTH_RUNNING)), Some(false));
+        assert_eq!(r.status, CheckStatus::Warn);
+        assert_eq!(r.message, "No desktop portal provides a file chooser");
+        assert!(
+            r.explain.contains("xdg-desktop-portal-gtk"),
+            "{}",
+            r.explain
+        );
+
+        // Unknown (unreadable directory) and present both keep the OK row.
+        for known in [None, Some(true)] {
+            let r = portal_result(true, true, Some((Exit::Code(0), BOTH_RUNNING)), known);
+            assert_eq!(r.status, CheckStatus::Ok);
+            assert_eq!(
+                r.message,
+                "xdg-desktop-portal and its Hyprland backend are ready"
+            );
+        }
+        // A unit problem still comes first.
+        let failed = with_unit(BOTH_RUNNING, PORTAL, FAILED);
+        let r = portal_result(true, true, Some((Exit::Code(0), &failed)), Some(false));
+        assert_eq!(r.message, "xdg-desktop-portal has failed");
+    }
+
+    #[test]
+    fn outside_hyprland_the_file_chooser_is_not_checked() {
+        let r = portal_result(
+            true,
+            false,
+            Some((Exit::Code(0), BOTH_RUNNING)),
+            Some(false),
+        );
+        assert_eq!(r.status, CheckStatus::Ok);
     }
 }
