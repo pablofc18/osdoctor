@@ -866,3 +866,34 @@ fn only_names_the_default_config_file_that_turns_a_check_off() {
         stderr_of(&out)
     );
 }
+
+// A FIFO as --config used to hang the run, and a huge file was read whole
+// (OSDO-19 B5).
+#[test]
+fn a_config_that_is_a_fifo_or_too_large_is_refused_and_dev_null_still_works() {
+    let dir = TempDir::new();
+    let fifo = dir.join("fifo.toml");
+    let status = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(status.success());
+    let big = dir.join("big.toml");
+    std::fs::write(&big, "#".repeat(1024 * 1024 + 1)).unwrap();
+    for (file, reason) in [(&fifo, "not a regular file"), (&big, "larger than 1 MiB")] {
+        let out = bin().args(["scan", "--config"]).arg(file).output().unwrap();
+        let e = stderr_of(&out);
+        assert_eq!(out.status.code(), Some(3), "{e}");
+        assert_eq!(stdout_of(&out), "");
+        assert!(e.contains(reason), "{e}");
+    }
+    let out = bin()
+        .args([
+            "scan",
+            "--json",
+            "--only",
+            "tmp-writable",
+            "--config",
+            "/dev/null",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(json_ids(&stdout_of(&out)), ["tmp-writable"]);
+}

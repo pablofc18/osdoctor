@@ -10,6 +10,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use toml::Spanned;
 
+/// The largest config file read; a real one is a few hundred bytes.
+const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+
 /// What to do with a check: skip it, or report its WARN/FAIL rows as WARN or FAIL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -216,16 +219,48 @@ impl Config {
 
     /// Read and parse `path`. With `missing_ok`, a file that does not exist
     /// means defaults; any other failure (permissions, a directory, bad
-    /// UTF-8) is always an error, so a config is never silently ignored.
+    /// UTF-8, a file that is not a regular file or is too large) is always an
+    /// error, so a config is never silently ignored.
     fn read(path: &str, missing_ok: bool) -> Result<Config, ConfigError> {
+        use std::io::Read;
+        use std::os::unix::fs::OpenOptionsExt;
         let fail = |e: &dyn fmt::Display| ConfigError(format!("{}: {e}", display_path(path)));
-        let bytes = match std::fs::read(path) {
-            Ok(b) => b,
+        let check_kind = |meta: &std::fs::Metadata| {
+            use std::os::unix::fs::FileTypeExt;
+            let t = meta.file_type();
+            // /dev/null is the documented way to force the defaults.
+            if t.is_file() || t.is_char_device() {
+                Ok(())
+            } else {
+                Err(fail(&"not a regular file"))
+            }
+        };
+
+        // Stat before opening: opening a FIFO for reading blocks until a
+        // writer appears, which would hang the run.
+        match std::fs::metadata(path) {
+            Ok(meta) => check_kind(&meta)?,
             Err(e) if missing_ok && e.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Config::default())
             }
             Err(e) => return Err(fail(&e)),
-        };
+        }
+        // O_NONBLOCK keeps a file swapped for a FIFO after the stat from
+        // blocking the open; the descriptor is checked again below.
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(path)
+            .map_err(|e| fail(&e))?;
+        check_kind(&file.metadata().map_err(|e| fail(&e))?)?;
+
+        let mut bytes = Vec::new();
+        file.take(MAX_CONFIG_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| fail(&e))?;
+        if bytes.len() as u64 > MAX_CONFIG_BYTES {
+            return Err(fail(&"larger than 1 MiB"));
+        }
         let text = String::from_utf8(bytes).map_err(|e| fail(&e))?;
         Self::parse(&text, path)
     }
@@ -527,6 +562,54 @@ mod tests {
         // A directory is unreadable as a file, even as root.
         let dir = crate::unique_dir("cfg_dir");
         assert!(Config::load(Some(dir.to_str().unwrap())).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn load_refuses_a_fifo_without_blocking() {
+        let dir = crate::unique_dir("cfg_fifo");
+        let fifo = dir.join("config.toml");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        // SAFETY: c is a valid NUL-terminated path.
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let e = Config::load(Some(fifo.to_str().unwrap())).unwrap_err().0;
+        assert!(e.ends_with(": not a regular file"), "{e}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn load_refuses_a_directory_and_a_socket() {
+        let dir = crate::unique_dir("cfg_kind");
+        let sock = dir.join("s.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        for p in [&dir, &sock] {
+            let e = Config::load(Some(p.to_str().unwrap())).unwrap_err().0;
+            assert!(e.starts_with(&format!("{}: ", p.display())), "{e}");
+        }
+        let e = Config::load(Some(sock.to_str().unwrap())).unwrap_err().0;
+        assert!(e.ends_with(": not a regular file"), "{e}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn load_dev_null_is_the_defaults() {
+        assert_eq!(Config::load(Some("/dev/null")), Ok(Config::default()));
+    }
+
+    #[test]
+    fn load_size_limit_is_one_mib() {
+        let dir = crate::unique_dir("cfg_big");
+        let f = dir.join("config.toml");
+        let path = f.to_str().unwrap();
+        let comment = |n: usize| format!("{}\n", "#".repeat(n - 1));
+        std::fs::write(&f, comment(1024 * 1024)).unwrap();
+        assert_eq!(Config::load(Some(path)), Ok(Config::default()));
+        std::fs::write(&f, comment(1024 * 1024 + 1)).unwrap();
+        let e = Config::load(Some(path)).unwrap_err().0;
+        assert!(e.ends_with(": larger than 1 MiB"), "{e}");
+        // An endless character device is cut off, not read to the end.
+        let e = Config::load(Some("/dev/zero")).unwrap_err().0;
+        assert!(e.ends_with(": larger than 1 MiB"), "{e}");
         std::fs::remove_dir_all(&dir).ok();
     }
 

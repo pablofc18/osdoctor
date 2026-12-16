@@ -256,6 +256,8 @@ Rules:
   syntax error, an unknown key or check ID, or an invalid value is an error:
   `osdoctor: <message>` on stderr and exit code 3, with nothing on stdout.
 - `--strict` is applied after the modes, so `warn` rows still fail under it.
+- A config that is not a regular file (a directory, a FIFO or a socket) or is
+  larger than 1 MiB is an error too.
 - `--config /dev/null` forces the defaults even if a default config file exists.
 - `help`, `version` and `checks` never read the config.
 

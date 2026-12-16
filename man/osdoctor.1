@@ -85,7 +85,9 @@ runs, is a usage error. So is any argument that is not valid UTF-8.
 .BI \-\-config " PATH"
 Read configuration from
 .I PATH
-instead of the default file. A missing or invalid file is an error. Use
+instead of the default file. A missing or invalid file is an error, and so is
+one that is not a regular file (a directory, FIFO or socket) or is larger than
+1\ MiB. Use
 .B \-\-config /dev/null
 to force the defaults. May be given once.
 .TP
@@ -159,7 +161,8 @@ is a separate filesystem.
 .PP
 Invalid configuration (a missing
 .B \-\-config
-file, a syntax error, an unknown key or check ID, or a bad value) is reported
+file, a file that is not a regular file or is larger than 1\ MiB, a syntax
+error, an unknown key or check ID, or a bad value) is reported
 as
 .RI \(lq "osdoctor: message" \(rq
 on standard error and exits with status 3. The
