@@ -155,8 +155,9 @@ Arch). The sd-bus backend is tried first and falls back to `systemctl` at
 runtime if the system bus is unavailable, so a binary built this way still
 behaves sensibly on hosts without a reachable bus.
 
-The audio-stack and xdg-portal checks run `systemctl --user show` in both builds:
-the sd-bus backend covers only the failed-unit queries.
+The audio-stack and xdg-portal checks run `systemctl --user show` in both builds,
+and time-sync runs the system-scope `systemctl show` in both builds, only when the
+clock is not synchronized. The sd-bus backend covers only the failed-unit queries.
 
 For the orphan-package check, you can likewise read the local pacman database
 directly via libalpm instead of shelling out to `pacman -Qdtq`:
@@ -340,7 +341,7 @@ tests/         integration tests (JSON + text goldens against examples/, CLI)
 ```
 
 The crate dependencies are `libc`, `serde`, and `toml`. `libc` covers the
-handful of syscalls std does not expose (`uname`, `statvfs`, `glob`, `access`);
+handful of syscalls std does not expose (`uname`, `statvfs`, `glob`, `access`, `adjtimex`);
 `serde` and `toml` parse the config file (`src/config.rs`). The optional
 `libsystemd` and `libalpm` features link those system libraries through small
 hand-written FFI modules (`src/checks/services_sdbus.rs`,

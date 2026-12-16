@@ -93,8 +93,9 @@ fn clock_result(max_error_us: Result<libc::c_long, String>) -> Option<CheckResul
     }
 }
 
-/// Whether a time sync service unit is up or on its way up. Like
-/// systemd-timedated, anything but inactive or failed counts.
+/// Whether a time sync service unit is up or on its way up: a loaded unit
+/// counts unless it is inactive or failed, so one still activating counts,
+/// as in systemd-timedated. A unit that is not loaded (masked) never counts.
 fn service_running(u: &UnitState) -> bool {
     u.load == "loaded" && !matches!(u.active.as_str(), "" | "inactive" | "failed")
 }

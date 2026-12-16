@@ -11,7 +11,7 @@ The final C state is the `c-final` tag; it is not maintained and receives no fix
 
 ## Dependencies
 
-- `libc` covers the few syscalls std does not expose: `uname`, `statvfs`, `glob`, `access`, `kill`.
+- `libc` covers the few syscalls std does not expose: `uname`, `statvfs`, `glob`, `access`, `kill`, `adjtimex`.
 - `serde` and `toml` parse the config file. A hand-written TOML subset parser was rejected: valid TOML outside the subset would be refused, and it is code to maintain forever. This moved the MSRV to 1.85.
 - No CLI crate (`clap`) and no JSON crate: argument parsing and the JSON writer are small, hand-written and pinned by tests, and the JSON layout must stay byte-for-byte stable.
 - No subprocess crate (`wait-timeout`, `duct`) and no async runtime: none of them kills a whole process group, so `killpg` would be hand-written anyway, and the subprocess layer is the most security-sensitive point of the tool.
