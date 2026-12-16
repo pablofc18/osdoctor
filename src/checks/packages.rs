@@ -38,6 +38,8 @@ pub enum QueryStatus {
     Unavailable,
     /// pacman ran but failed; `detail` holds its first error line.
     Failed,
+    /// pacman did not answer within `DEFAULT_TIMEOUT`.
+    TimedOut,
 }
 
 pub struct Query {
@@ -46,14 +48,38 @@ pub struct Query {
     pub detail: String,
 }
 
+const EXPLAIN_QUERY_FAILED: &str = "The list of orphan packages comes from the local pacman \
+database. pacman, or the library that reads the database, reported an error, so the check cannot \
+say whether orphans exist. The detail line shows the reason; a damaged or locked database under \
+/var/lib/pacman is a common cause.";
+const EXPLAIN_QUERY_TIMEOUT: &str = "The list of orphan packages comes from asking pacman, and \
+pacman did not answer in time, so the check cannot say whether orphans exist. A package manager \
+that is stuck, a database on a slow or unresponsive disk, or another package operation holding \
+the system can all cause this.";
+
 pub fn emit(results: &mut Vec<CheckResult>, q: &Query) {
-    if q.status == QueryStatus::Failed {
-        results.push(CheckResult::new(
+    if q.status == QueryStatus::TimedOut {
+        results.push(CheckResult::problem(
             "orphan-packages",
             GROUP,
-            CheckStatus::Skip,
+            CheckStatus::Warn,
+            format!(
+                "Could not query orphan packages: pacman did not respond within {}s",
+                DEFAULT_TIMEOUT.as_secs()
+            ),
+            "",
+            EXPLAIN_QUERY_TIMEOUT,
+        ));
+        return;
+    }
+    if q.status == QueryStatus::Failed {
+        results.push(CheckResult::problem(
+            "orphan-packages",
+            GROUP,
+            CheckStatus::Warn,
             "Could not query orphan packages",
             q.detail.clone(),
+            EXPLAIN_QUERY_FAILED,
         ));
         return;
     }
@@ -92,16 +118,13 @@ anymore. Review the list before removing any: some may be tools you use directly
 /// Turn a `pacman -Qdtq` result into a Query. pacman exits 0 and lists the
 /// orphans, or exits 1 silently when there are none. Any other outcome (a
 /// non-zero exit with an error on stderr, another exit code, or no exit code)
-/// is a failure, not "no orphans", and so is a timeout.
+/// is a failure, not "no orphans"; a timeout is its own status.
 fn classify(exit: Exit, stdout: &str, stderr: &str) -> Query {
     if exit == Exit::TimedOut {
         return Query {
-            status: QueryStatus::Failed,
+            status: QueryStatus::TimedOut,
             count: 0,
-            detail: format!(
-                "pacman -Qdtq did not finish within {}s",
-                DEFAULT_TIMEOUT.as_secs()
-            ),
+            detail: String::new(),
         };
     }
     let clean_none = exit == Exit::Code(1) && stdout.trim().is_empty() && stderr.trim().is_empty();
@@ -660,7 +683,7 @@ mod tests {
     }
 
     #[test]
-    fn emit_failed_is_skip_with_reason() {
+    fn emit_failed_is_warn_with_reason_and_explanation() {
         let mut r = Vec::new();
         emit(
             &mut r,
@@ -670,9 +693,30 @@ mod tests {
                 detail: "error: database broken".into(),
             },
         );
-        assert_eq!(last(&r).status, CheckStatus::Skip);
+        assert_eq!(last(&r).status, CheckStatus::Warn);
         assert_eq!(last(&r).message, "Could not query orphan packages");
         assert_eq!(last(&r).detail, "error: database broken");
+        assert_eq!(last(&r).explain, EXPLAIN_QUERY_FAILED);
+    }
+
+    #[test]
+    fn emit_timed_out_is_warn_with_its_own_explanation() {
+        let mut r = Vec::new();
+        emit(
+            &mut r,
+            &Query {
+                status: QueryStatus::TimedOut,
+                count: 0,
+                detail: String::new(),
+            },
+        );
+        assert_eq!(last(&r).status, CheckStatus::Warn);
+        assert_eq!(
+            last(&r).message,
+            "Could not query orphan packages: pacman did not respond within 5s"
+        );
+        assert_eq!(last(&r).explain, EXPLAIN_QUERY_TIMEOUT);
+        assert_ne!(EXPLAIN_QUERY_TIMEOUT, EXPLAIN_QUERY_FAILED);
     }
 
     #[test]
@@ -727,8 +771,7 @@ mod tests {
 
         // A hung pacman is reported, not mistaken for "no orphans".
         let q = classify(Exit::TimedOut, "", "");
-        assert_eq!(q.status, QueryStatus::Failed);
-        assert_eq!(q.detail, "pacman -Qdtq did not finish within 5s");
+        assert_eq!(q.status, QueryStatus::TimedOut);
     }
 
     /// Lines of a real /var/log/pacman.log: two full upgrades, then a later

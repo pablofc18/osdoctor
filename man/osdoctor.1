@@ -176,6 +176,8 @@ Each check reports one of:
 (a definite problem), or
 .B SKIP
 (not applicable in this environment).
+A tool that cannot be found is SKIP; a tool that fails or does not answer
+within 5 seconds is WARN, such as pacman for the orphan-package check.
 .SH "EXIT STATUS"
 .TP
 .B 0

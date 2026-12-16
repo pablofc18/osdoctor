@@ -381,6 +381,39 @@ fn hung_systemctl_times_out_instead_of_hanging() {
     assert_eq!(out.status.code(), Some(1), "{s}");
 }
 
+/// A pacman that never answers is a WARN, not a skipped check and not an OK
+/// scan. The libalpm build reads the database itself and never runs pacman.
+#[cfg(not(feature = "libalpm"))]
+#[test]
+fn hung_pacman_is_a_warning_instead_of_a_skip() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let bin_dir = TempDir::new();
+    let fake = bin_dir.join("pacman");
+    std::fs::write(&fake, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin_dir.display());
+
+    let (home, file) = config_home_with("");
+    let start = Instant::now();
+    let out = bin_in(&home)
+        .env("PATH", path)
+        .args(["scan", "--only", "orphan-packages", "--json", "--config"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let elapsed = start.elapsed();
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
+    assert!(
+        s.contains("Could not query orphan packages: pacman did not respond within 5s"),
+        "{s}"
+    );
+    assert!(s.contains("\"status\": \"warn\""), "{s}");
+    assert_eq!(out.status.code(), Some(1), "{s}");
+}
+
 /// audio-stack asks the user manager about the PipeWire units with a fixed
 /// argument list and reports the ones that are not running.
 #[test]
