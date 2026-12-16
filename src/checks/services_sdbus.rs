@@ -10,10 +10,14 @@
 //! field is the unit name.
 
 use super::services::{Query, QueryStatus, Scope, DETAIL_CAP};
+use crate::util::exec::DEFAULT_TIMEOUT;
 use crate::util::strings::Detail;
 use std::ffi::CStr;
 use std::os::raw::{c_char, c_int, c_uint};
 use std::ptr;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 #[repr(C)]
 struct SdBus {
@@ -40,6 +44,7 @@ const UNIT_STRUCT: &[u8] = b"(ssssssouso)\0";
 extern "C" {
     fn sd_bus_open_system(ret: *mut *mut SdBus) -> c_int;
     fn sd_bus_open_user(ret: *mut *mut SdBus) -> c_int;
+    fn sd_bus_set_method_call_timeout(bus: *mut SdBus, usec: u64) -> c_int;
     fn sd_bus_flush_close_unref(bus: *mut SdBus) -> *mut SdBus;
     fn sd_bus_call_method(
         bus: *mut SdBus,
@@ -96,11 +101,43 @@ fn status_only(status: QueryStatus) -> Query {
     }
 }
 
-/// Query failed units for `scope` over sd-bus. A missing user bus is the
-/// normal "no user session" case (NoSession -> Skip); a missing system bus or
-/// a method-call/reply failure is a hard error (Unavailable), which makes the
-/// caller fall back to systemctl.
+/// Run `f` on a worker thread and wait at most `timeout` for its value.
+/// Returns None when the deadline passes or the worker dies without a value;
+/// a worker still running then is left behind and ends with the process.
+///
+/// sd-bus cannot be bounded from inside: its handshake waits up to 90 s
+/// (BUS_AUTH_TIMEOUT) and `sd_bus_call` finishes the connection before its call
+/// timeout starts, so a bus that accepts and never answers holds the caller.
+fn run_with_deadline<T, F>(timeout: Duration, f: F) -> Option<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    let (tx, rx) = mpsc::channel();
+    thread::Builder::new()
+        .name("sd-bus".into())
+        .spawn(move || {
+            // The receiver is gone once the deadline passed; nobody needs the value.
+            let _ = tx.send(f());
+        })
+        .ok()?;
+    rx.recv_timeout(timeout).ok()
+}
+
+/// Query failed units for `scope` over sd-bus, for at most
+/// [`DEFAULT_TIMEOUT`]. A missing user bus is the normal "no user session"
+/// case (NoSession -> Skip); a missing system bus or a method-call/reply
+/// failure is a hard error (Unavailable), which makes the caller fall back to
+/// systemctl. A bus that does not answer in time is TimedOut and is not
+/// retried with systemctl, which would hang on the same bus.
 pub fn query(scope: Scope) -> Query {
+    run_with_deadline(DEFAULT_TIMEOUT, move || query_blocking(scope))
+        .unwrap_or_else(|| status_only(QueryStatus::TimedOut))
+}
+
+/// The query itself. It may block far longer than the deadline, so it runs
+/// only on the worker thread of [`query`], which owns every handle it makes.
+fn query_blocking(scope: Scope) -> Query {
     let mut s = Session {
         bus: ptr::null_mut(),
         reply: ptr::null_mut(),
@@ -125,6 +162,11 @@ pub fn query(scope: Scope) -> Query {
                 Scope::System => QueryStatus::Unavailable,
             });
         }
+
+        // Lets the worker end by itself once connected; the deadline above
+        // covers the part this timeout does not.
+        // SAFETY: `s.bus` was just opened successfully and is still owned by `s`.
+        sd_bus_set_method_call_timeout(s.bus, DEFAULT_TIMEOUT.as_micros() as u64);
 
         let r = sd_bus_call_method(
             s.bus,
@@ -192,5 +234,29 @@ pub fn query(scope: Scope) -> Query {
             count,
             detail: detail.into_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    #[test]
+    fn deadline_returns_none_when_the_closure_blocks() {
+        let (release, blocked) = mpsc::channel::<()>();
+        let started = Instant::now();
+        let got = run_with_deadline(Duration::from_millis(100), move || {
+            let _ = blocked.recv();
+            7
+        });
+        assert_eq!(got, None);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        drop(release);
+    }
+
+    #[test]
+    fn deadline_returns_the_value_of_a_fast_closure() {
+        assert_eq!(run_with_deadline(Duration::from_secs(5), || 7), Some(7));
     }
 }

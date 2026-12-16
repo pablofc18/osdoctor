@@ -179,7 +179,8 @@ fn query_systemctl(scope: Scope) -> Query {
 }
 
 /// Query one scope, preferring sd-bus when compiled in. Ok and NoSession are
-/// authoritative and returned as-is; only a hard sd-bus error (Unavailable)
+/// authoritative and returned as-is, and so is TimedOut (systemctl would hang
+/// on the same bus); only a hard sd-bus error (Unavailable)
 /// falls back to the systemctl backend.
 fn query(scope: Scope) -> Query {
     #[cfg(feature = "libsystemd")]
