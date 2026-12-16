@@ -192,8 +192,10 @@ Invalid usage or an internal/tooling error.
 .SH ENVIRONMENT
 .TP
 .B XDG_SESSION_TYPE
-Inspected by the Wayland session check; the portal check runs only in a
-Wayland or X11 session, or under Hyprland.
+Inspected by the Wayland session check, which is skipped when this is unset
+or \fBtty\fR and none of \fBWAYLAND_DISPLAY\fR, \fBDISPLAY\fR and
+\fBHYPRLAND_INSTANCE_SIGNATURE\fR is set (cron, SSH, timers). The portal
+check runs only in a Wayland or X11 session, or under Hyprland.
 .TP
 .B HYPRLAND_INSTANCE_SIGNATURE ", " XDG_RUNTIME_DIR
 Used to locate the Hyprland IPC socket. Under Hyprland the portal check also

@@ -20,7 +20,27 @@ const DETAIL_CAP: usize = 1024;
 /// How many Hyprland config errors the detail lists before summarizing.
 const MAX_LISTED_ERRORS: usize = 10;
 
+/// True when any variable a graphical session or compositor exports is set.
+fn graphical_env_present() -> bool {
+    ["WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+}
+
 fn check_wayland(results: &mut Vec<CheckResult>) {
+    let session = std::env::var("XDG_SESSION_TYPE").unwrap_or_default();
+    // A scan from cron, SSH or a timer has no desktop to check; WARN there
+    // would make `--strict` report degraded on every such run.
+    if (session.is_empty() || session == "tty") && !graphical_env_present() {
+        results.push(CheckResult::new(
+            "wayland-session",
+            GROUP,
+            CheckStatus::Skip,
+            "Not in a graphical session",
+            "",
+        ));
+        return;
+    }
     match std::env::var("XDG_SESSION_TYPE") {
         Ok(t) if t == "wayland" => {
             results.push(CheckResult::new(
@@ -289,11 +309,59 @@ mod tests {
         .remove(0)
     }
 
+    fn wayland_with(session: Option<&str>, graphical: &[&str]) -> CheckResult {
+        let mut vars = vec![
+            ("XDG_SESSION_TYPE", session),
+            ("WAYLAND_DISPLAY", None),
+            ("DISPLAY", None),
+            ("HYPRLAND_INSTANCE_SIGNATURE", None),
+        ];
+        for (k, v) in vars.iter_mut() {
+            if graphical.contains(k) {
+                *v = Some(":1");
+            }
+        }
+        with_env(&vars, || {
+            let mut r = Vec::new();
+            check_wayland(&mut r);
+            r
+        })
+        .remove(0)
+    }
+
+    #[test]
+    fn no_session_variables_skips_wayland_check() {
+        // Cron, SSH and timer scans: nothing graphical is set.
+        for session in [None, Some(""), Some("tty")] {
+            let r = wayland_with(session, &[]);
+            assert_eq!(r.status, CheckStatus::Skip, "{session:?}");
+            assert_eq!(r.message, "Not in a graphical session");
+        }
+    }
+
+    #[test]
+    fn unset_session_with_a_graphical_variable_still_warns() {
+        for var in ["WAYLAND_DISPLAY", "DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"] {
+            let r = wayland_with(None, &[var]);
+            assert_eq!(r.status, CheckStatus::Warn, "{var}");
+            assert_eq!(r.message, "XDG_SESSION_TYPE not set");
+        }
+        assert_eq!(
+            wayland_with(Some("tty"), &["DISPLAY"]).status,
+            CheckStatus::Warn
+        );
+    }
+
+    #[test]
+    fn x11_session_without_other_variables_warns() {
+        assert_eq!(wayland_with(Some("x11"), &[]).status, CheckStatus::Warn);
+    }
+
     #[test]
     fn wayland_situations_are_explained() {
         assert_eq!(wayland(Some("wayland")).explain, "");
         let x11 = wayland(Some("x11"));
-        let unset = wayland(None);
+        let unset = wayland_with(None, &["WAYLAND_DISPLAY"]);
         assert_eq!(
             (x11.status, unset.status),
             (CheckStatus::Warn, CheckStatus::Warn)
