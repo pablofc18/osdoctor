@@ -99,8 +99,8 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | Services | `failed-system-services`  | Failed system units, via sd-bus or `systemctl --failed`              |
 | Services | `failed-user-services`    | Failed user units, via sd-bus or `systemctl --user --failed` (SKIP without a user session) |
 | Services | `audio-stack`             | PipeWire, WirePlumber and, when installed, pipewire-pulse user services are running or waiting on their socket, via `systemctl --user show` (WARN lists the units that are not; SKIP without a user session or PipeWire) |
-| Packages | `pacman-lock`             | `/var/lib/pacman/db.lck` present → FAIL                                  |
-| Packages | `pacman-log`              | `/var/log/pacman.log` exists and is readable                                  |
+| Packages | `pacman-lock`             | `/var/lib/pacman/db.lck` present → FAIL (SKIP without pacman)        |
+| Packages | `pacman-log`              | `/var/log/pacman.log` exists and is readable (SKIP without pacman)   |
 | Packages | `orphan-packages`         | Orphans via libalpm or `pacman -Qdtq` (SKIP without pacman; WARN when pacman fails or does not respond within 5 s) |
 | Packages | `pacnew-files`            | `*.pacnew` / `*.pacsave` files under `/etc` (WARN = configs awaiting review; unreadable directories are skipped; SKIP without pacman) |
 | Packages | `last-system-upgrade`     | Days since the last `starting full system upgrade` in the last 4 MiB of `/var/log/pacman.log` (WARN after 30 days; SKIP without pacman or a readable log) |

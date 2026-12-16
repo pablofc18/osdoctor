@@ -414,6 +414,30 @@ fn hung_pacman_is_a_warning_instead_of_a_skip() {
     assert_eq!(out.status.code(), Some(1), "{s}");
 }
 
+/// Without pacman on PATH the pacman checks do not apply: every one is SKIP.
+#[test]
+fn pacman_checks_skip_without_pacman() {
+    let empty = TempDir::new();
+    let (home, file) = config_home_with("");
+    let out = bin_in(&home)
+        .env("PATH", &*empty)
+        .args(["packages", "--json", "--config"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let s = String::from_utf8_lossy(&out.stdout);
+    for id in ["pacman-lock", "pacman-log", "orphan-packages"] {
+        let at = s
+            .find(&format!("\"id\": \"{id}\""))
+            .unwrap_or_else(|| panic!("{id} missing: {s}"));
+        let row = &s[at..];
+        let row = &row[..row.find('}').unwrap()];
+        assert!(row.contains("\"status\": \"skip\""), "{id}: {row}");
+        assert!(row.contains("pacman not available"), "{id}: {row}");
+    }
+    assert_eq!(out.status.code(), Some(0), "{s}");
+}
+
 /// audio-stack asks the user manager about the PipeWire units with a fixed
 /// argument list and reports the ones that are not running.
 #[test]

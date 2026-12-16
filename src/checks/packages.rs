@@ -203,7 +203,17 @@ pub fn run(results: &mut Vec<CheckResult>, cfg: &Config) {
 }
 
 fn check_lock(results: &mut Vec<CheckResult>) {
+    if !is_executable_in_path("pacman") {
+        results.push(pacman_missing("pacman-lock"));
+        return;
+    }
     results.push(lock_result(file_exists("/var/lib/pacman/db.lck")));
+}
+
+/// The row of a pacman check on a host without pacman: the check does not
+/// apply there, so it is neither OK nor a problem.
+fn pacman_missing(id: &'static str) -> CheckResult {
+    CheckResult::new(id, GROUP, CheckStatus::Skip, "pacman not available", "")
 }
 
 /// The pacman-lock row for whether /var/lib/pacman/db.lck exists.
@@ -231,6 +241,10 @@ is running, the lock is stale and can be removed as root. Never remove it while 
 }
 
 fn check_log(results: &mut Vec<CheckResult>) {
+    if !is_executable_in_path("pacman") {
+        results.push(pacman_missing("pacman-log"));
+        return;
+    }
     results.push(log_result(file_readable("/var/log/pacman.log")));
 }
 
@@ -717,6 +731,18 @@ mod tests {
         );
         assert_eq!(last(&r).explain, EXPLAIN_QUERY_TIMEOUT);
         assert_ne!(EXPLAIN_QUERY_TIMEOUT, EXPLAIN_QUERY_FAILED);
+    }
+
+    #[test]
+    fn lock_and_log_skip_without_pacman() {
+        for (id, r) in [
+            ("pacman-lock", pacman_missing("pacman-lock")),
+            ("pacman-log", pacman_missing("pacman-log")),
+        ] {
+            assert_eq!(r.id, id);
+            assert_eq!(r.status, CheckStatus::Skip);
+            assert_eq!(r.message, "pacman not available");
+        }
     }
 
     #[test]
