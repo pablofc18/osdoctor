@@ -7,7 +7,7 @@ This page is how [`src/config.rs`](../src/config.rs) behaves.
 
 - `--config PATH` reads exactly that file; a missing file is an error. `--config` given twice is a usage error.
 - Otherwise `$XDG_CONFIG_HOME/osdoctor/config.toml`, falling back to `~/.config/osdoctor/config.toml`. Only a file that does not exist means defaults; a directory, a permission error or invalid UTF-8 is an error.
-- The file must be a regular file or a character device (`/dev/null`): a directory, FIFO, socket or other file type is refused without being opened, so a FIFO cannot hang the run. At most 1 MiB is read; a larger file is an error (a real config is a few hundred bytes).
+- The file must be a regular file or a character device (`/dev/null`): a directory, FIFO, socket or other file type is refused without being opened, so a FIFO cannot hang the run. This includes anonymous pipes: `--config <(...)` and `--config /dev/stdin` fed by a pipe are refused. At most 1 MiB is read; a larger file is an error (a real config is a few hundred bytes).
 - `--config /dev/null` forces the defaults.
 - `help`, `version` and `checks` never read the config.
 

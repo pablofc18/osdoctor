@@ -1,6 +1,6 @@
 # Architecture
 
-osdoctor is one crate with a library ([`src/lib.rs`](../src/lib.rs)) and a thin binary ([`src/main.rs`](../src/main.rs)) that calls `cli::run` and exits with its code.
+osdoctor is one crate with a library ([`src/lib.rs`](../src/lib.rs)) and a thin binary ([`src/main.rs`](../src/main.rs)) that calls `cli::run_os` and exits with its code.
 The library exists so the integration tests under [`tests/`](../tests/) can call the renderers directly.
 
 ## Modules
@@ -25,9 +25,10 @@ The library exists so the integration tests under [`tests/`](../tests/) can call
 
 ## One run
 
-1. `cli::run` parses arguments. `help`, `version` and `checks` return before the config is read, so they work even when the config is broken.
+1. `cli::run_os` rejects an argument that is not valid UTF-8 (the program path excepted) with exit 3, then `cli::run` parses the arguments. `help`, `version` and `checks` return before the config is read, so they work even when the config is broken.
 2. `--only` IDs are validated against the registry and against the command's group.
 3. `Config::load` reads the explicit `--config` path or the default XDG path; any error ends the run with exit 3 and nothing on stdout.
+   Then each `--only` ID the config turns `off` is named on stderr, and when all of them are off the run ends with exit 3 and nothing on stdout.
 4. The group runner appends results to one `Vec<CheckResult>`. Each check first asks `cfg.enabled(id)`, so an `off` or unselected check never runs.
 5. `Config::apply_overrides` rewrites WARN/FAIL statuses by mode.
 6. The text or JSON renderer prints the report, and `exit_code(summary, strict)` becomes the process exit code.

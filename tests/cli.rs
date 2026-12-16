@@ -813,9 +813,13 @@ fn a_non_utf8_argument_is_a_usage_error() {
 // report (OSDO-19 B3).
 #[test]
 fn only_naming_only_turned_off_checks_is_a_usage_error() {
-    let (home, file) = config_home_with("[checks]\ntime-sync = \"off\"\n");
+    // The file lives outside any config home, so only the explicit path can
+    // be the one the message names.
+    let dir = TempDir::new();
+    let file = dir.join("elsewhere.toml");
+    std::fs::write(&file, "[checks]\ntime-sync = \"off\"\n").unwrap();
     for json in [false, true] {
-        let mut cmd = bin_in(&home);
+        let mut cmd = bin();
         cmd.args(["scan", "--only", "time-sync", "--config"])
             .arg(&file);
         if json {
@@ -829,7 +833,10 @@ fn only_naming_only_turned_off_checks_is_a_usage_error() {
             e.contains("check \"time-sync\" is turned off in ") && e.contains("is not run"),
             "{e}"
         );
-        assert!(e.contains("osdoctor/config.toml"), "{e}");
+        assert!(
+            e.contains(&format!("turned off in {} and", file.display())),
+            "{e}"
+        );
     }
 }
 
@@ -860,8 +867,9 @@ fn only_names_the_default_config_file_that_turns_a_check_off() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(3));
+    // HOME is the config home here, so the shown path is `~/osdoctor/...`.
     assert!(
-        stderr_of(&out).contains("osdoctor/config.toml"),
+        stderr_of(&out).contains("turned off in ~/osdoctor/config.toml and"),
         "{}",
         stderr_of(&out)
     );
@@ -896,4 +904,21 @@ fn a_config_that_is_a_fifo_or_too_large_is_refused_and_dev_null_still_works() {
         .output()
         .unwrap();
     assert_eq!(json_ids(&stdout_of(&out)), ["tmp-writable"]);
+}
+
+// A program path that is not UTF-8 is never read, so it must not stop a run.
+#[test]
+fn a_non_utf8_program_path_does_not_stop_a_run() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::process::CommandExt;
+    let out = bin()
+        .arg0(std::ffi::OsStr::from_bytes(b"/tmp/\xff/osdoctor"))
+        .arg("version")
+        .output()
+        .unwrap();
+    assert_eq!(
+        stdout_of(&out),
+        format!("osdoctor {}\n", env!("CARGO_PKG_VERSION"))
+    );
+    assert!(out.status.success(), "{}", stderr_of(&out));
 }

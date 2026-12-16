@@ -140,10 +140,15 @@ fn check_only_in_group(cmd: &Command, only: &BTreeSet<String>) -> Result<(), Str
 
 /// Run with the raw process arguments. An argument that is not valid UTF-8
 /// cannot name a command, option or check, so it is a usage error rather
-/// than something to guess a meaning for.
+/// than something to guess a meaning for. Argument 0 is the program path,
+/// which is never read, so it is converted lossily.
 pub fn run_os<I: IntoIterator<Item = OsString>>(args: I) -> i32 {
     let mut strings = Vec::new();
     for (i, arg) in args.into_iter().enumerate() {
+        if i == 0 {
+            strings.push(arg.to_string_lossy().into_owned());
+            continue;
+        }
         match arg.into_string() {
             Ok(s) => strings.push(s),
             Err(raw) => {
