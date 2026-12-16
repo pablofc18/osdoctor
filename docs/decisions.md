@@ -44,7 +44,7 @@ A check whose tool times out reports WARN ("did not respond"), not SKIP, because
 ## Checks of user services
 
 - They read each unit's state with `systemctl --user show` and a fixed property list, in both builds; the sd-bus backend covers only the failed-unit queries.
-- They never call the service itself: a D-Bus call to a portal or to PipeWire would start it, and a scan must not change what it inspects.
+- They never call the service itself: a D-Bus call to a portal or to PipeWire would start it, and a scan must not change what it inspects. Under Hyprland the `*.portal` files in `/usr/share/xdg-desktop-portal/portals` are read (bounded in count and size) to see whether any backend offers FileChooser; the portal is never called, and `portals.conf` preferences are not modelled.
 - A unit that is inactive because its socket or D-Bus name starts it on first use counts as ready, not as a problem.
 
 ## Clock synchronization (time-sync)
