@@ -104,7 +104,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | Packages | `orphan-packages`         | Orphans via libalpm or `pacman -Qdtq` (SKIP without pacman or when pacman fails) |
 | Packages | `pacnew-files`            | `*.pacnew` / `*.pacsave` files under `/etc` (WARN = configs awaiting review; unreadable directories are skipped; SKIP without pacman) |
 | Packages | `last-system-upgrade`     | Days since the last `starting full system upgrade` in the last 4 MiB of `/var/log/pacman.log` (WARN after 30 days; SKIP without pacman or a readable log) |
-| Desktop  | `wayland-session`         | `XDG_SESSION_TYPE=wayland`                                            |
+| Desktop  | `wayland-session`         | `XDG_SESSION_TYPE=wayland` (WARN when unset or another type; SKIP when unset or `tty` and no `WAYLAND_DISPLAY`, `DISPLAY` or `HYPRLAND_INSTANCE_SIGNATURE` is set) |
 | Desktop  | `hyprland-socket`         | Hyprland IPC socket exists (SKIP when not running Hyprland)          |
 | Desktop  | `hyprland-config-errors`  | `hyprctl configerrors` reports no errors (FAIL lists them; SKIP when Hyprland or `hyprctl` is not available) |
 | Desktop  | `hyprland-binds`          | The program of each `exec` bind resolves to an executable (follows `source =` includes, expands `$variables`) |
