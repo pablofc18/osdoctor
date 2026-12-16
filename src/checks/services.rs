@@ -30,7 +30,8 @@ pub enum QueryStatus {
     Ok,
     NoSession,
     Unavailable,
-    /// systemctl did not answer within the subprocess time limit.
+    /// The query did not answer within the subprocess time limit: systemctl was
+    /// killed, or the sd-bus worker was abandoned.
     TimedOut,
 }
 
@@ -179,9 +180,9 @@ fn query_systemctl(scope: Scope) -> Query {
 }
 
 /// Query one scope, preferring sd-bus when compiled in. Ok and NoSession are
-/// authoritative and returned as-is, and so is TimedOut (systemctl would hang
-/// on the same bus); only a hard sd-bus error (Unavailable)
-/// falls back to the systemctl backend.
+/// authoritative and returned as-is, and so is TimedOut (a fallback would
+/// double the wait past the per-scope limit); only a hard sd-bus error
+/// (Unavailable) falls back to the systemctl backend.
 fn query(scope: Scope) -> Query {
     #[cfg(feature = "libsystemd")]
     {

@@ -129,7 +129,7 @@ where
 /// case (NoSession -> Skip); a missing system bus or a method-call/reply
 /// failure is a hard error (Unavailable), which makes the caller fall back to
 /// systemctl. A bus that does not answer in time is TimedOut and is not
-/// retried with systemctl, which would hang on the same bus.
+/// retried with systemctl, so a scope never costs more than the deadline.
 pub fn query(scope: Scope) -> Query {
     run_with_deadline(DEFAULT_TIMEOUT, move || query_blocking(scope))
         .unwrap_or_else(|| status_only(QueryStatus::TimedOut))
@@ -180,6 +180,11 @@ fn query_blocking(scope: Scope) -> Query {
             1 as c_uint,
             cstr(b"failed\0"),
         );
+        if r == -libc::ETIMEDOUT {
+            // The call timeout is as long as the caller's deadline and can win
+            // the race; falling back here would add a second wait.
+            return status_only(QueryStatus::TimedOut);
+        }
         if r < 0 {
             return status_only(QueryStatus::Unavailable);
         }
@@ -247,7 +252,9 @@ mod tests {
         let (release, blocked) = mpsc::channel::<()>();
         let started = Instant::now();
         let got = run_with_deadline(Duration::from_millis(100), move || {
-            let _ = blocked.recv();
+            // Bounded, so a helper that ignores its deadline fails the
+            // assertion below instead of hanging the suite.
+            let _ = blocked.recv_timeout(Duration::from_secs(3));
             7
         });
         assert_eq!(got, None);
