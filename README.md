@@ -328,16 +328,23 @@ cargo fmt              # format
 cargo clippy           # lint
 ```
 
+Contributors start with [CONTRIBUTING.md](CONTRIBUTING.md), which covers the
+build, the local gate and the pull request format. To report a vulnerability
+privately, see [SECURITY.md](SECURITY.md).
+
 The code is a small multi-module Rust crate:
 
 ```
-src/model.rs   core result/summary types
-src/cli.rs     argument parsing and dispatch
-src/config.rs  config file parsing and validation
-src/output/    text and JSON renderers
-src/checks/    one module per check group (system, services, packages, desktop)
-src/util/      exec, fs, and string helpers
-tests/         integration tests (JSON + text goldens against examples/, CLI)
+src/model.rs            core result/summary types
+src/cli.rs              argument parsing and dispatch
+src/config.rs           config file parsing and validation
+src/output/             text and JSON renderers
+src/checks/             one module per check group (system, services, packages, desktop)
+src/checks/coredumps.rs recent crashes, via coredumpctl
+src/checks/timesync.rs  clock synchronization, via adjtimex(2)
+src/checks/desktop/     desktop checks: session, Hyprland, Waybar and the portal
+src/util/               exec, fs, and string helpers
+tests/                  integration tests (JSON + text goldens against examples/, CLI)
 ```
 
 The crate dependencies are `libc`, `serde`, and `toml`. `libc` covers the
