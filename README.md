@@ -191,10 +191,13 @@ osdoctor help
 ```
 
 `--only` takes a comma-separated list of check IDs and may be repeated. It
-combines with every other option: a check the config turns `off` stays off,
-and the modes, `--strict`, `--explain` and `--json` apply to the checks that
-run. An unknown or empty ID is a usage error (exit 3), and so is an ID from
-another group than the command runs (`osdoctor system --only waybar-scripts`).
+combines with every other option: a check the config turns `off` stays off
+(stderr says so for each one named), and when none of the named checks is left
+to run it is a usage error (exit 3, nothing on stdout). The modes, `--strict`,
+`--explain` and `--json` apply to the checks that run. An unknown or empty ID is
+a usage error (exit 3), and so is an ID from another group than the command
+runs (`osdoctor system --only waybar-scripts`). An argument that is not valid
+UTF-8 is a usage error too.
 `osdoctor checks --json` prints the list as
 `{"checks": [{"id": ..., "group": ..., "description": ...}]}`.
 
@@ -253,6 +256,8 @@ Rules:
   syntax error, an unknown key or check ID, or an invalid value is an error:
   `osdoctor: <message>` on stderr and exit code 3, with nothing on stdout.
 - `--strict` is applied after the modes, so `warn` rows still fail under it.
+- A config that is not a regular file (a directory, a FIFO or a socket) or is
+  larger than 1 MiB is an error too.
 - `--config /dev/null` forces the defaults even if a default config file exists.
 - `help`, `version` and `checks` never read the config.
 

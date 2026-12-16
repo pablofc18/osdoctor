@@ -850,3 +850,137 @@ fn xdg_portal_reports_a_missing_hyprland_backend() {
     );
     assert_eq!(out.status.code(), Some(1), "{s}");
 }
+
+// A non-UTF-8 argument used to panic with exit 101 (OSDO-19 B2).
+#[test]
+fn a_non_utf8_argument_is_a_usage_error() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let bad = OsStr::from_bytes(b"\xff");
+    for args in [
+        vec![OsStr::new("scan"), OsStr::new("--config"), bad],
+        vec![OsStr::new("scan"), OsStr::new("--only"), bad],
+        vec![bad],
+    ] {
+        let out = bin().args(&args).output().unwrap();
+        let e = stderr_of(&out);
+        assert_eq!(out.status.code(), Some(3), "{args:?}: {e}");
+        assert!(e.contains("is not valid UTF-8"), "{e}");
+        assert!(!e.contains("panicked"), "{e}");
+        assert_eq!(stdout_of(&out), "", "{args:?}");
+    }
+}
+
+// `--only` naming a check the config turns off used to print an empty OK
+// report (OSDO-19 B3).
+#[test]
+fn only_naming_only_turned_off_checks_is_a_usage_error() {
+    // The file lives outside any config home, so only the explicit path can
+    // be the one the message names.
+    let dir = TempDir::new();
+    let file = dir.join("elsewhere.toml");
+    std::fs::write(&file, "[checks]\ntime-sync = \"off\"\n").unwrap();
+    for json in [false, true] {
+        let mut cmd = bin();
+        cmd.args(["scan", "--only", "time-sync", "--config"])
+            .arg(&file);
+        if json {
+            cmd.arg("--json");
+        }
+        let out = cmd.output().unwrap();
+        let e = stderr_of(&out);
+        assert_eq!(out.status.code(), Some(3), "{e}");
+        assert_eq!(stdout_of(&out), "");
+        assert!(
+            e.contains("check \"time-sync\" is turned off in ") && e.contains("is not run"),
+            "{e}"
+        );
+        assert!(
+            e.contains(&format!("turned off in {} and", file.display())),
+            "{e}"
+        );
+    }
+}
+
+#[test]
+fn only_with_a_turned_off_check_runs_the_others_and_says_so() {
+    let (home, file) = config_home_with("[checks]\ntime-sync = \"off\"\n");
+    let out = bin_in(&home)
+        .args([
+            "scan",
+            "--json",
+            "--only",
+            "time-sync,tmp-writable",
+            "--config",
+        ])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(json_ids(&stdout_of(&out)), ["tmp-writable"]);
+    assert!(stderr_of(&out).contains("check \"time-sync\" is turned off in "));
+    assert!(!stderr_of(&out).contains("tmp-writable"));
+}
+
+#[test]
+fn only_names_the_default_config_file_that_turns_a_check_off() {
+    let (home, _file) = config_home_with("[checks]\ntime-sync = \"off\"\n");
+    let out = bin_in(&home)
+        .args(["system", "--only", "time-sync"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    // HOME is the config home here, so the shown path is `~/osdoctor/...`.
+    assert!(
+        stderr_of(&out).contains("turned off in ~/osdoctor/config.toml and"),
+        "{}",
+        stderr_of(&out)
+    );
+}
+
+// A FIFO as --config used to hang the run, and a huge file was read whole
+// (OSDO-19 B5).
+#[test]
+fn a_config_that_is_a_fifo_or_too_large_is_refused_and_dev_null_still_works() {
+    let dir = TempDir::new();
+    let fifo = dir.join("fifo.toml");
+    let status = Command::new("mkfifo").arg(&fifo).status().unwrap();
+    assert!(status.success());
+    let big = dir.join("big.toml");
+    std::fs::write(&big, "#".repeat(1024 * 1024 + 1)).unwrap();
+    for (file, reason) in [(&fifo, "not a regular file"), (&big, "larger than 1 MiB")] {
+        let out = bin().args(["scan", "--config"]).arg(file).output().unwrap();
+        let e = stderr_of(&out);
+        assert_eq!(out.status.code(), Some(3), "{e}");
+        assert_eq!(stdout_of(&out), "");
+        assert!(e.contains(reason), "{e}");
+    }
+    let out = bin()
+        .args([
+            "scan",
+            "--json",
+            "--only",
+            "tmp-writable",
+            "--config",
+            "/dev/null",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(json_ids(&stdout_of(&out)), ["tmp-writable"]);
+}
+
+// A program path that is not UTF-8 is never read, so it must not stop a run.
+#[test]
+fn a_non_utf8_program_path_does_not_stop_a_run() {
+    use std::os::unix::ffi::OsStrExt;
+    use std::os::unix::process::CommandExt;
+    let out = bin()
+        .arg0(std::ffi::OsStr::from_bytes(b"/tmp/\xff/osdoctor"))
+        .arg("version")
+        .output()
+        .unwrap();
+    assert_eq!(
+        stdout_of(&out),
+        format!("osdoctor {}\n", env!("CARGO_PKG_VERSION"))
+    );
+    assert!(out.status.success(), "{}", stderr_of(&out));
+}

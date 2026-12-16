@@ -2,6 +2,7 @@
 //! exit code (0/1/2 from results, 3 for usage errors).
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 
 use crate::checks;
 use crate::config::Config;
@@ -137,6 +138,33 @@ fn check_only_in_group(cmd: &Command, only: &BTreeSet<String>) -> Result<(), Str
     Ok(())
 }
 
+/// Run with the raw process arguments. An argument that is not valid UTF-8
+/// cannot name a command, option or check, so it is a usage error rather
+/// than something to guess a meaning for. Argument 0 is the program path,
+/// which is never read, so it is converted lossily.
+pub fn run_os<I: IntoIterator<Item = OsString>>(args: I) -> i32 {
+    let mut strings = Vec::new();
+    for (i, arg) in args.into_iter().enumerate() {
+        if i == 0 {
+            strings.push(arg.to_string_lossy().into_owned());
+            continue;
+        }
+        match arg.into_string() {
+            Ok(s) => strings.push(s),
+            Err(raw) => {
+                return usage_error(
+                    &format!(
+                        "argument {i} is not valid UTF-8: '{}'",
+                        raw.to_string_lossy()
+                    ),
+                    false,
+                )
+            }
+        }
+    }
+    run(&strings)
+}
+
 pub fn run(args: &[String]) -> i32 {
     let mut json = false;
     let mut explain = false;
@@ -221,6 +249,19 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     if let Some(only) = only {
+        // A check the config turns off stays off (docs/configuration.md), so
+        // naming it can only be a mistake: say so, and when nothing named is
+        // left to run, stop instead of printing an empty OK report.
+        let off = config.turned_off(&only);
+        let source = Config::source_path(config_path.as_deref());
+        for id in &off {
+            write_stderr(&format!(
+                "osdoctor: check \"{id}\" is turned off in {source} and is not run\n"
+            ));
+        }
+        if off.len() == only.len() {
+            return EXIT_USAGE;
+        }
         config.restrict_to(only);
     }
     let mut results: Vec<CheckResult> = Vec::new();

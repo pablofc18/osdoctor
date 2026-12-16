@@ -10,7 +10,7 @@ These are relied on by scripts and must not change without a deliberate, announc
 - the JSON escaping: `json_escape` keeps the short escapes `\n`, `\r`, `\t`, `\b` and `\f` and writes every other C0 control, DEL and C1 (U+0080 to U+009F) as `\u00XX`, so the output stays valid and parses to the same text but holds no raw control byte;
 - the JSON layout: 2-space indent, key order `status`, `summary`, `groups`, then `name` and `checks`, then `id`, `status`, `message`, `detail`, `explain`; `detail` only when non-empty; `explain` only with `--explain` and only on WARN/FAIL rows;
 - the `osdoctor checks --json` shape `{"checks": [{"id", "group", "description"}]}`;
-- exit codes: 0 clean, 1 warnings, 2 failures (or any warning under `--strict`), 3 usage or internal error;
+- exit codes: 0 clean, 1 warnings, 2 failures (or any warning under `--strict`), 3 usage or internal error (an argument that is not valid UTF-8 is a usage error, never a panic);
 - the JSON `status` is the worst status present and ignores `--strict`.
 
 Adding a new optional JSON key is compatible; renaming, reordering or removing one is not.

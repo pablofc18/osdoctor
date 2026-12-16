@@ -1,4 +1,3 @@
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    std::process::exit(osdoctor::cli::run(&args));
+    std::process::exit(osdoctor::cli::run_os(std::env::args_os()));
 }
