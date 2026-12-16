@@ -23,6 +23,8 @@ The feature build needs libsystemd and libalpm installed, which every Arch syste
 | `build-and-test` | Ubuntu | fmt, clippy, release build, tests and a smoke run of the default build |
 | `build-sdbus` | Ubuntu with `libsystemd-dev` | the `libsystemd` feature lints, builds, links libsystemd and passes the tests |
 | `build-alpm` | `archlinux:latest` container | the `libalpm` feature lints, builds, links libalpm and passes the tests |
+| `build-combined` | `archlinux:latest` container | both features together, as [`packaging/PKGBUILD`](../packaging/PKGBUILD) builds them: lints, builds, links libsystemd and libalpm, passes the tests and runs the smoke run |
+| `build-msrv` | `archlinux:latest` container, Rust 1.85.0 | the declared `rust-version`: the default build and the both-features build compile with `cargo +1.85.0 build --locked` |
 
 The smoke run only asserts that `scan` runs and that `--json` is valid JSON: a CI runner has no Wayland session or pacman, so its exit code is not meaningful.
 

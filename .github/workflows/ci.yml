@@ -13,7 +13,7 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install Rust (stable)
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
@@ -45,7 +45,7 @@ jobs:
     name: Build with sd-bus backend
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Install Rust (stable) and libsystemd
         run: |
@@ -82,7 +82,7 @@ jobs:
       - name: Install toolchain
         run: pacman -Syu --noconfirm git base-devel rust python
 
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Clippy (libalpm)
         run: cargo clippy --all-targets --features libalpm -- -D warnings
@@ -102,3 +102,58 @@ jobs:
           ./target/release/osdoctor help
           ./target/release/osdoctor scan || true
           ./target/release/osdoctor scan --json | python3 -m json.tool > /dev/null
+
+  # The packaged build (packaging/PKGBUILD) enables both features at once, so
+  # this job builds, lints, tests and smokes exactly that combination. Keep
+  # its feature list in step with `_features` in the PKGBUILD.
+  build-combined:
+    name: Build with libsystemd and libalpm together
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install toolchain and libraries
+        run: pacman -Syu --noconfirm git base-devel rust python systemd-libs pacman
+
+      - uses: actions/checkout@v7
+
+      - name: Clippy (libsystemd,libalpm)
+        run: cargo clippy --all-targets --features libsystemd,libalpm -- -D warnings
+
+      - name: Build (release, libsystemd,libalpm)
+        run: cargo build --release --locked --features libsystemd,libalpm
+
+      - name: Assert the binary links libsystemd and libalpm
+        run: |
+          ldd ./target/release/osdoctor | grep -q libsystemd
+          ldd ./target/release/osdoctor | grep -q libalpm
+
+      - name: Test (libsystemd,libalpm)
+        run: cargo test --locked --features libsystemd,libalpm
+
+      - name: Smoke test
+        run: |
+          ./target/release/osdoctor version
+          ./target/release/osdoctor help
+          ./target/release/osdoctor scan || true
+          ./target/release/osdoctor scan --json | python3 -m json.tool > /dev/null
+
+  # The declared minimum supported Rust version (`rust-version` in Cargo.toml).
+  # rustup pins the exact toolchain; the distribution's rust package is newer.
+  build-msrv:
+    name: Build on Rust 1.85.0
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install rustup and libraries
+        run: pacman -Syu --noconfirm git base-devel rustup systemd-libs pacman
+
+      - name: Install Rust 1.85.0
+        run: rustup toolchain install 1.85.0 --profile minimal
+
+      - uses: actions/checkout@v7
+
+      - name: Build (default features, Rust 1.85.0)
+        run: cargo +1.85.0 build --locked
+
+      - name: Build (libsystemd,libalpm, Rust 1.85.0)
+        run: cargo +1.85.0 build --locked --features libsystemd,libalpm
