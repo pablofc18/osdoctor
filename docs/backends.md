@@ -19,4 +19,6 @@ Both are off by default, independent, and combinable (`--features libsystemd,lib
 
 - CI builds, lints and tests each feature in its own job and asserts with `ldd` that the binary really links the library ([`testing.md`](testing.md)).
 - `libalpm` is exercised in an `archlinux` container because the Ubuntu runner has no pacman.
+- A `build-combined` job builds, lints, tests and smoke-runs both features together in an `archlinux` container, and asserts with `ldd` that the binary links both libraries.
+- A `build-msrv` job builds the default and the both-features builds with Rust 1.85.0, the `rust-version` in `Cargo.toml`.
 - [`packaging/PKGBUILD`](../packaging/PKGBUILD) enables both features for build and check.
