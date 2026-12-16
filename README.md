@@ -155,7 +155,9 @@ cargo build --release --features libsystemd
 This needs libsystemd (`libsystemd-dev` on Debian/Ubuntu; `systemd-libs` on
 Arch). The sd-bus backend is tried first and falls back to `systemctl` at
 runtime if the system bus is unavailable, so a binary built this way still
-behaves sensibly on hosts without a reachable bus.
+behaves sensibly on hosts without a reachable bus. A bus that connects but
+does not answer within 5 seconds is reported as a warning ("did not respond"),
+as with `systemctl`, and is not retried with it.
 
 The audio-stack and xdg-portal checks run `systemctl --user show` in both builds,
 and time-sync runs the system-scope `systemctl show` in both builds, only when the
