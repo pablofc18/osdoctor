@@ -152,7 +152,7 @@ fn classify_config_errors(exit: Exit, stdout: &str) -> CheckResult {
                 "",
                 "hyprctl was started but Hyprland did not answer it in time, so its config \
 errors could not be read. The compositor may be frozen or busy, or something is holding its IPC \
-socket; if the desktop still responds, run 'hyprctl configerrors' yourself to see the errors.",
+socket. The hyprctl configerrors command is the tool that lists the errors once Hyprland answers again.",
             );
         }
         // The stale or foreign socket case is already reported by
@@ -193,8 +193,8 @@ socket; if the desktop still responds, run 'hyprctl configerrors' yourself to se
         error_detail(&errors),
         "Hyprland found errors while parsing its config. Each failing line is ignored, so the \
 settings, binds or rules it defines are not in effect, and Hyprland shows a red error banner \
-until they are fixed. Correct each file at the reported line, then run 'hyprctl reload' or \
-save the file again to clear the errors.",
+until they are fixed. Correct each file at the reported line: Hyprland reloads its config when a \
+config file is saved, unless misc:disable_autoreload is set, in which case it reloads only on request.",
     )
 }
 
@@ -341,6 +341,7 @@ mod tests {
             "Config error in file /h/a.conf at line 3: bad\nConfig error in file /h/b.conf at line 9: worse"
         );
         assert!(!r.explain.is_empty());
+        assert!(!r.explain.contains('\''), "{}", r.explain);
 
         let one = errors_with(Exit::Code(0), "oops\n");
         assert_eq!(one.message, "Hyprland config has 1 error");
@@ -374,6 +375,7 @@ mod tests {
             "Could not check Hyprland config: hyprctl did not respond within 5s"
         );
         assert!(!r.explain.is_empty());
+        assert!(!r.explain.contains('\''), "{}", r.explain);
     }
 
     #[test]
