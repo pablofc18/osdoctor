@@ -10,7 +10,7 @@ use crate::util::fs::{
     join_path, read_file,
 };
 use crate::util::shell::command_word;
-use crate::util::strings::{expand_env_vars, push_unique_capped};
+use crate::util::strings::{expand_env_vars, push_unique_capped, Detail};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -18,6 +18,7 @@ const GROUP: &str = "Desktop";
 pub const MAX_INCLUDE_DEPTH: i32 = 32;
 const VISITED_CAP: usize = 256;
 const SET_CAP: usize = 64;
+const DETAIL_CAP: usize = 1024;
 const CONFIG_MAX_BYTES: usize = 1 << 20;
 
 #[derive(Default)]
@@ -309,19 +310,41 @@ pub fn check_binds(results: &mut Vec<CheckResult>) {
         ));
         return;
     }
-    for m in &scan.missing {
-        results.push(CheckResult::problem(
-            "hyprland-binds",
-            GROUP,
-            CheckStatus::Warn,
-            format!("Hyprland bind references missing command: {m}"),
-            "",
+    results.push(missing_binds_row(&scan.missing));
+}
+
+/// The single WARN row for every bind command that was not found; the names
+/// go in the detail, in the order the scan met them.
+fn missing_binds_row(missing: &[String]) -> CheckResult {
+    let mut detail = Detail::new(DETAIL_CAP);
+    for m in missing {
+        detail.append(m);
+    }
+    let (message, explain) = if missing.len() == 1 {
+        (
+            "1 Hyprland bind command not found".to_string(),
             "A key binding in your Hyprland config (hyprland.conf or a file it sources; a hyprland.lua config is not read) runs \
 a program that was not found on PATH or at the path given, so the key likely does nothing. \
 Check that the program is installed and spelled correctly, including any $variable that \
 expands to it.",
-        ));
-    }
+        )
+    } else {
+        (
+            format!("{} Hyprland bind commands not found", missing.len()),
+            "Key bindings in your Hyprland config (hyprland.conf or a file it sources; a hyprland.lua config is not read) run \
+programs that were not found on PATH or at the path given, so those keys likely do nothing. \
+Check that each program is installed and spelled correctly, including any $variable that \
+expands to it.",
+        )
+    };
+    CheckResult::problem(
+        "hyprland-binds",
+        GROUP,
+        CheckStatus::Warn,
+        message,
+        detail.into_string(),
+        explain,
+    )
 }
 
 #[cfg(test)]
@@ -375,7 +398,7 @@ mod tests {
         let r = binds_with(&[("hyprland.conf", BAD_CONF)]);
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].status, CheckStatus::Warn);
-        assert!(r[0].message.contains("osd_bogus_lua_test"));
+        assert!(r[0].detail.contains("osd_bogus_lua_test"));
     }
 
     fn write(path: &std::path::Path, content: &str) {
@@ -551,6 +574,46 @@ mod tests {
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].status, CheckStatus::Warn);
         assert!(r[0].explain.contains("PATH"), "{}", r[0].explain);
+    }
+
+    #[test]
+    fn one_missing_command_gets_one_singular_row() {
+        let r = missing_binds_row(&["osd_bogus_a".to_string()]);
+        assert_eq!(r.status, CheckStatus::Warn);
+        assert_eq!(r.message, "1 Hyprland bind command not found");
+        assert_eq!(r.detail, "osd_bogus_a");
+        assert!(r.explain.contains("PATH"));
+    }
+
+    #[test]
+    fn three_missing_commands_get_one_plural_row_in_order() {
+        let found: Vec<String> = ["osd_c", "osd_a", "osd_b"].map(String::from).to_vec();
+        let r = missing_binds_row(&found);
+        assert_eq!(r.message, "3 Hyprland bind commands not found");
+        assert_eq!(r.detail, "osd_c, osd_a, osd_b");
+    }
+
+    #[test]
+    fn three_bad_binds_in_a_config_add_exactly_one_row() {
+        let _g = crate::ENV_MUTEX.lock().unwrap();
+        let dir = unique_dir("binds_one_row");
+        std::fs::create_dir_all(dir.join("hypr")).unwrap();
+        write(
+            &dir.join("hypr/hyprland.conf"),
+            "bind = SUPER, A, exec, osd_bogus_x\nbind = SUPER, B, exec, osd_bogus_y\nbind = SUPER, C, exec, osd_bogus_z\n",
+        );
+        let saved = std::env::var_os("XDG_CONFIG_HOME");
+        std::env::set_var("XDG_CONFIG_HOME", &dir);
+        let mut r = Vec::new();
+        check_binds(&mut r);
+        match saved {
+            Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+            None => std::env::remove_var("XDG_CONFIG_HOME"),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].message, "3 Hyprland bind commands not found");
+        assert_eq!(r[0].detail, "osd_bogus_x, osd_bogus_y, osd_bogus_z");
     }
 
     #[test]

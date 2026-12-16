@@ -124,12 +124,14 @@
         {
           "id": "hyprland-binds",
           "status": "warn",
-          "message": "Hyprland bind references missing command: ghostty"
+          "message": "1 Hyprland bind command not found",
+          "detail": "ghostty"
         },
         {
           "id": "waybar-scripts",
           "status": "fail",
-          "message": "Waybar config references missing script: ~/.config/waybar/scripts/battery"
+          "message": "1 Waybar script not found",
+          "detail": "~/.config/waybar/scripts/battery"
         },
         {
           "id": "xdg-portal",

@@ -25,8 +25,10 @@ Desktop
   ✓ Wayland session detected
   ✓ Hyprland socket detected
   ✓ No Hyprland config errors
-  ! Hyprland bind references missing command: ghostty
-  ✗ Waybar config references missing script: ~/.config/waybar/scripts/battery
+  ! 1 Hyprland bind command not found
+      ghostty
+  ✗ 1 Waybar script not found
+      ~/.config/waybar/scripts/battery
   ✓ xdg-desktop-portal and its Hyprland backend are ready
 
 Summary
