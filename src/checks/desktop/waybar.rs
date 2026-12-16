@@ -7,11 +7,12 @@
 use crate::model::{CheckResult, CheckStatus};
 use crate::util::fs::{config_home, expand_home_path, file_exists, join_path, read_file};
 use crate::util::shell::command_word;
-use crate::util::strings::{expand_env_vars, push_unique_capped};
+use crate::util::strings::{expand_env_vars, push_unique_capped, Detail};
 
 const GROUP: &str = "Desktop";
 const CONFIG_MAX_BYTES: usize = 1 << 20;
 const SET_CAP: usize = 64;
+const DETAIL_CAP: usize = 1024;
 
 /// Whether a (variable-expanded) program path points at a user's own script
 /// rather than an installed program found on PATH.
@@ -181,18 +182,39 @@ pub fn check_scripts(results: &mut Vec<CheckResult>) {
         ));
         return;
     }
-    for m in &missing {
-        results.push(CheckResult::problem(
-            "waybar-scripts",
-            GROUP,
-            CheckStatus::Fail,
-            format!("Waybar config references missing script: {m}"),
-            "",
+    results.push(missing_scripts_row(&missing));
+}
+
+/// The single FAIL row for every script that was not found; the names go in
+/// the detail, in the order the scan met them.
+fn missing_scripts_row(missing: &[String]) -> CheckResult {
+    let mut detail = Detail::new(DETAIL_CAP);
+    for m in missing {
+        detail.append(m);
+    }
+    let (message, explain) = if missing.len() == 1 {
+        (
+            "1 Waybar script not found".to_string(),
             "Your Waybar config runs a local script that does not exist, so the module using \
 it shows nothing or stops responding. Relative paths are resolved from the Waybar config \
 directory; check whether the script was moved, renamed or never copied there.",
-        ));
-    }
+        )
+    } else {
+        (
+            format!("{} Waybar scripts not found", missing.len()),
+            "Your Waybar config runs local scripts that do not exist, so the modules using \
+them show nothing or stop responding. Relative paths are resolved from the Waybar config \
+directory; check whether the scripts were moved, renamed or never copied there.",
+        )
+    };
+    CheckResult::problem(
+        "waybar-scripts",
+        GROUP,
+        CheckStatus::Fail,
+        message,
+        detail.into_string(),
+        explain,
+    )
 }
 
 #[cfg(test)]
@@ -320,6 +342,48 @@ mod tests {
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].status, CheckStatus::Fail);
         assert!(r[0].explain.contains("Waybar config"), "{}", r[0].explain);
+    }
+
+    #[test]
+    fn one_missing_script_gets_one_singular_row() {
+        let r = missing_scripts_row(&["scripts/a".to_string()]);
+        assert_eq!(r.status, CheckStatus::Fail);
+        assert_eq!(r.message, "1 Waybar script not found");
+        assert_eq!(r.detail, "scripts/a");
+    }
+
+    #[test]
+    fn three_missing_scripts_get_one_plural_row_in_order() {
+        let found: Vec<String> = ["scripts/c", "scripts/a", "scripts/b"]
+            .map(String::from)
+            .to_vec();
+        let r = missing_scripts_row(&found);
+        assert_eq!(r.message, "3 Waybar scripts not found");
+        assert_eq!(r.detail, "scripts/c, scripts/a, scripts/b");
+    }
+
+    #[test]
+    fn three_bad_scripts_in_a_config_add_exactly_one_row() {
+        let _g = crate::ENV_MUTEX.lock().unwrap();
+        let dir = unique_dir("waybar_one_row");
+        std::fs::create_dir_all(dir.join("waybar")).unwrap();
+        std::fs::write(
+            dir.join("waybar/config.jsonc"),
+            r#"{ "a": { "exec": "scripts/g1" }, "b": { "exec": "scripts/g2" }, "c": { "exec": "scripts/g3" } }"#,
+        )
+        .unwrap();
+        let saved = std::env::var_os("XDG_CONFIG_HOME");
+        std::env::set_var("XDG_CONFIG_HOME", &dir);
+        let mut r = Vec::new();
+        check_scripts(&mut r);
+        match saved {
+            Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+            None => std::env::remove_var("XDG_CONFIG_HOME"),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].message, "3 Waybar scripts not found");
+        assert_eq!(r[0].detail, "scripts/g1, scripts/g2, scripts/g3");
     }
 
     #[test]
