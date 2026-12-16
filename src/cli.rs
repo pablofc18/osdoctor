@@ -244,6 +244,19 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     if let Some(only) = only {
+        // A check the config turns off stays off (docs/configuration.md), so
+        // naming it can only be a mistake: say so, and when nothing named is
+        // left to run, stop instead of printing an empty OK report.
+        let off = config.turned_off(&only);
+        let source = Config::source_path(config_path.as_deref());
+        for id in &off {
+            write_stderr(&format!(
+                "osdoctor: check \"{id}\" is turned off in {source} and is not run\n"
+            ));
+        }
+        if off.len() == only.len() {
+            return EXIT_USAGE;
+        }
         config.restrict_to(only);
     }
     let mut results: Vec<CheckResult> = Vec::new();

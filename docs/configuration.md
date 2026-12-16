@@ -20,7 +20,7 @@ This page is how [`src/config.rs`](../src/config.rs) behaves.
 ## Order of application
 
 1. `off` in `[checks]`: the check does not run and is not reported.
-2. `--only`: only the named checks run; a check the config turns off stays off.
+2. `--only`: only the named checks run; a check the config turns off stays off. Each such check is named on stderr (`osdoctor: check "ID" is turned off in <path> and is not run`); when none of the named checks is left to run, the exit code is 3 and nothing is written to stdout.
 3. The checks run with the configured thresholds.
 4. `warn` and `fail` modes rewrite results that are already WARN or FAIL. OK and SKIP rows are never changed, and the explanation stays the same.
 5. `--strict` is applied last, to the exit code only: under it a WARN exits 2. It does not change the JSON `status`.

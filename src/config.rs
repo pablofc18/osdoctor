@@ -201,8 +201,17 @@ impl Config {
     pub fn load(explicit: Option<&str>) -> Result<Config, ConfigError> {
         match explicit {
             Some(p) => Self::read(p, false),
-            None => Self::read(&join_path(&config_home(), "osdoctor/config.toml"), true),
+            None => Self::read(&Self::default_path(), true),
         }
+    }
+
+    /// The file `load(explicit)` reads, as shown in messages.
+    pub fn source_path(explicit: Option<&str>) -> String {
+        display_path(&explicit.map_or_else(Self::default_path, str::to_string))
+    }
+
+    fn default_path() -> String {
+        join_path(&config_home(), "osdoctor/config.toml")
     }
 
     /// Read and parse `path`. With `missing_ok`, a file that does not exist
@@ -232,6 +241,14 @@ impl Config {
     /// turns off stays off.
     pub fn restrict_to(&mut self, ids: BTreeSet<String>) {
         self.only = Some(ids);
+    }
+
+    /// The ids in `ids` that the config turns `off`, in order.
+    pub fn turned_off<'a>(&self, ids: &'a BTreeSet<String>) -> Vec<&'a str> {
+        ids.iter()
+            .filter(|id| self.checks.get(id.as_str()) == Some(&Mode::Off))
+            .map(String::as_str)
+            .collect()
     }
 
     /// Rewrite WARN/FAIL results whose check has a `warn` or `fail` mode.
@@ -411,6 +428,19 @@ mod tests {
         assert!(c.enabled("tmp-writable"));
         assert!(!c.enabled("pacman-log"), "off in the config stays off");
         assert!(!c.enabled("kernel-version"), "not named");
+    }
+
+    #[test]
+    fn turned_off_lists_only_the_named_ids_the_config_disables() {
+        let c = Config::parse(
+            "[checks]\ntime-sync = \"off\"\nmemory-info = \"warn\"\nkernel-version = \"off\"\n",
+            "c.toml",
+        )
+        .unwrap();
+        let ids: BTreeSet<String> = ["time-sync", "memory-info", "tmp-writable"]
+            .map(String::from)
+            .into();
+        assert_eq!(c.turned_off(&ids), ["time-sync"]);
     }
 
     #[test]

@@ -808,3 +808,61 @@ fn a_non_utf8_argument_is_a_usage_error() {
         assert_eq!(stdout_of(&out), "", "{args:?}");
     }
 }
+
+// `--only` naming a check the config turns off used to print an empty OK
+// report (OSDO-19 B3).
+#[test]
+fn only_naming_only_turned_off_checks_is_a_usage_error() {
+    let (home, file) = config_home_with("[checks]\ntime-sync = \"off\"\n");
+    for json in [false, true] {
+        let mut cmd = bin_in(&home);
+        cmd.args(["scan", "--only", "time-sync", "--config"])
+            .arg(&file);
+        if json {
+            cmd.arg("--json");
+        }
+        let out = cmd.output().unwrap();
+        let e = stderr_of(&out);
+        assert_eq!(out.status.code(), Some(3), "{e}");
+        assert_eq!(stdout_of(&out), "");
+        assert!(
+            e.contains("check \"time-sync\" is turned off in ") && e.contains("is not run"),
+            "{e}"
+        );
+        assert!(e.contains("osdoctor/config.toml"), "{e}");
+    }
+}
+
+#[test]
+fn only_with_a_turned_off_check_runs_the_others_and_says_so() {
+    let (home, file) = config_home_with("[checks]\ntime-sync = \"off\"\n");
+    let out = bin_in(&home)
+        .args([
+            "scan",
+            "--json",
+            "--only",
+            "time-sync,tmp-writable",
+            "--config",
+        ])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(json_ids(&stdout_of(&out)), ["tmp-writable"]);
+    assert!(stderr_of(&out).contains("check \"time-sync\" is turned off in "));
+    assert!(!stderr_of(&out).contains("tmp-writable"));
+}
+
+#[test]
+fn only_names_the_default_config_file_that_turns_a_check_off() {
+    let (home, _file) = config_home_with("[checks]\ntime-sync = \"off\"\n");
+    let out = bin_in(&home)
+        .args(["system", "--only", "time-sync"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(
+        stderr_of(&out).contains("osdoctor/config.toml"),
+        "{}",
+        stderr_of(&out)
+    );
+}
