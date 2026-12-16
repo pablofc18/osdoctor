@@ -4,6 +4,7 @@
 
 use crate::checks::CheckInfo;
 use crate::model::{overall_status, summarize, CheckResult, CheckStatus};
+use crate::util::strings::printable;
 
 fn color_for(status: CheckStatus) -> &'static str {
     match status {
@@ -57,11 +58,17 @@ pub fn render_text(results: &[CheckResult], color: bool, explain: bool) -> Strin
             col,
             r.status.symbol(),
             reset,
-            r.message
+            printable(&r.message)
         ));
         // Each line of the detail is wrapped on its own, so line breaks a
-        // check put there are kept.
-        for line in r.detail.lines().flat_map(|l| wrap(l, DETAIL_WIDTH)) {
+        // check put there are kept. Message and detail can carry text from
+        // files and programs the user does not control; `printable` is the
+        // one place the text report keeps terminal escapes out.
+        for line in r
+            .detail
+            .lines()
+            .flat_map(|l| wrap(&printable(l), DETAIL_WIDTH))
+        {
             out.push_str(&format!("      {dim}{line}{reset}\n"));
         }
         if explain && !r.explain.is_empty() {
@@ -315,6 +322,28 @@ mod tests {
             assert!(l.starts_with("      \x1b[90m"), "{l:?}");
             assert!(l.ends_with("\x1b[0m"), "{l:?}");
         }
+    }
+
+    #[test]
+    fn message_and_detail_have_control_characters_replaced() {
+        let rows = vec![CheckResult::problem(
+            "e",
+            "Desktop",
+            CheckStatus::Warn,
+            "bind \x1b]52;c;QUFB\x07 x",
+            "first \x1b[31mred\nsecond \u{9b}31m\x7f",
+            "E.",
+        )];
+        let out = render_text(&rows, false, false);
+        assert_eq!(
+            out.lines().skip(1).take(3).collect::<Vec<_>>(),
+            [
+                "  ! bind ?]52;c;QUFB? x",
+                "      first ?[31mred",
+                "      second ?31m?"
+            ]
+        );
+        assert!(!out.contains('\x1b') && !out.contains('\x07'));
     }
 
     #[test]

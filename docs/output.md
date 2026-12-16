@@ -7,6 +7,7 @@ The schemas are documented for users in the README ("JSON output schema", "Exit 
 These are relied on by scripts and must not change without a deliberate, announced decision:
 
 - check IDs and group names;
+- the JSON escaping: `json_escape` writes every control character, DEL and C1 (U+0080 to U+009F) as `\u00XX`, so the output stays valid and parses to the same text but holds no raw control byte;
 - the JSON layout: 2-space indent, key order `status`, `summary`, `groups`, then `name` and `checks`, then `id`, `status`, `message`, `detail`, `explain`; `detail` only when non-empty; `explain` only with `--explain` and only on WARN/FAIL rows;
 - the `osdoctor checks --json` shape `{"checks": [{"id", "group", "description"}]}`;
 - exit codes: 0 clean, 1 warnings, 2 failures (or any warning under `--strict`), 3 usage or internal error;
@@ -18,12 +19,13 @@ Adding a new optional JSON key is compatible; renaming, reordering or removing o
 
 - Color only when stdout is a terminal and `NO_COLOR` is unset; `render_text` takes color as a parameter so it is testable.
 - Details and explanations wrap at 80 columns with a 6-space indent; a word longer than the line stays whole, and line breaks inside a detail are kept.
+- Each row's message and each line of its detail pass through `util::strings::printable` in `render_text`: every control character (C0, DEL and C1) becomes `?`, so text from a config, a file name or a program cannot send a terminal escape such as OSC 52. The line breaks a check put in a detail are kept. Explanations are fixed text and are not filtered.
 - Status symbols are `✓`, `!`, `✗`, `-`.
 
 ## Writers
 
 - `output::write_stdout` is the only stdout writer. A closed pipe is success; any other write error is exit 3.
-- `output::write_stderr` is the only stderr writer; errors are `osdoctor: <message>`.
+- `output::write_stderr` is the only stderr writer; errors are `osdoctor: <message>`. It filters each line through `printable` too, because messages echo config text and arguments; the line breaks stay.
 - On a config or usage error nothing is written to stdout, so `--json` consumers never parse a partial report.
 
 ## Golden files

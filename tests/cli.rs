@@ -657,6 +657,17 @@ fn only_with_an_unknown_check_is_a_usage_error() {
 }
 
 #[test]
+fn stderr_never_carries_the_escape_byte_of_an_argument() {
+    let out = bin()
+        .args(["scan", "--only", "bad\x1b]52;c;QUFB\x07id"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(!out.stderr.contains(&0x1b), "{:?}", out.stderr);
+    assert!(stderr_of(&out).contains("unknown check \"bad?]52;c;QUFB?id\" in --only"));
+}
+
+#[test]
 fn only_with_an_empty_or_missing_value_is_a_usage_error() {
     for args in [
         &["scan", "--only"][..],
