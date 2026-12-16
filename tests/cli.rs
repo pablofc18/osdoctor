@@ -426,7 +426,12 @@ fn pacman_checks_skip_without_pacman() {
         .output()
         .unwrap();
     let s = String::from_utf8_lossy(&out.stdout);
-    for id in ["pacman-lock", "pacman-log", "orphan-packages"] {
+    // The libalpm build reads the database itself, so only it still answers.
+    let mut ids = vec!["pacman-lock", "pacman-log"];
+    if !cfg!(feature = "libalpm") {
+        ids.push("orphan-packages");
+    }
+    for id in ids {
         let at = s
             .find(&format!("\"id\": \"{id}\""))
             .unwrap_or_else(|| panic!("{id} missing: {s}"));
