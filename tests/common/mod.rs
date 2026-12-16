@@ -49,6 +49,13 @@ pub fn sample_results() -> Vec<CheckResult> {
             "",
         ),
         CheckResult::new(
+            "time-sync",
+            "System",
+            Ok,
+            "System clock is synchronized",
+            "",
+        ),
+        CheckResult::new(
             "failed-system-services",
             "Services",
             Ok,

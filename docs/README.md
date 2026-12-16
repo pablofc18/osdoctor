@@ -10,7 +10,7 @@ Every page under [`docs/`](./) is listed below with a line on what it owns; [`te
 ## The project and its rules
 
 - [`principles.md`](principles.md): what osdoctor promises (read-only, safe, scriptable) and the standing rules every change keeps.
-- [`decisions.md`](decisions.md): the decision record: why Rust, the dependency policy, the config parser, explanations, timeouts, the checks of user services, and what is parked.
+- [`decisions.md`](decisions.md): the decision record: why Rust, the dependency policy, the config parser, explanations, timeouts, the checks of user services, clock synchronization, and what is parked.
 - [`workflow.md`](workflow.md): how a change goes from an ask to a merged pull request: the plan, delivery checks, the pre-PR steps, care levels and the report.
 
 ## How it is built

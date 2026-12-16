@@ -33,6 +33,7 @@ System
   ✓ /tmp is writable
   ✓ Memory: 26792 MB available of 31956 MB
   ✓ No crashes in the last 24 hours
+  ✓ System clock is synchronized
 
 Services
   ✓ No failed system services
@@ -56,7 +57,7 @@ Desktop
 
 Summary
   Status: FAIL
-  Checks: 19 ok, 1 warning, 1 failure
+  Checks: 20 ok, 1 warning, 1 failure
 ```
 
 Output is colorized when writing to a terminal, and plain when piped or when
@@ -94,6 +95,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | System   | `tmp-writable`            | `/tmp` is writable                                                   |
 | System   | `memory-info`             | `/proc/meminfo` (WARN when < 10% available)                          |
 | System   | `recent-coredumps`        | Crashes in the last 24 hours visible to your user, via `coredumpctl` (WARN lists the programs; SKIP without `coredumpctl`) |
+| System   | `time-sync`               | The kernel reports the system clock synchronized by NTP, via `adjtimex(2)`, the same reading `timedatectl` shows; when it is not, WARN says whether `systemd-timesyncd`, `chronyd`, `ntpd` or `openntpd` is running, via `systemctl show` |
 | Services | `failed-system-services`  | Failed system units, via sd-bus or `systemctl --failed`              |
 | Services | `failed-user-services`    | Failed user units, via sd-bus or `systemctl --user --failed` (SKIP without a user session) |
 | Services | `audio-stack`             | PipeWire, WirePlumber and, when installed, pipewire-pulse user services are running or waiting on their socket, via `systemctl --user show` (WARN lists the units that are not; SKIP without a user session or PipeWire) |
@@ -153,8 +155,9 @@ Arch). The sd-bus backend is tried first and falls back to `systemctl` at
 runtime if the system bus is unavailable, so a binary built this way still
 behaves sensibly on hosts without a reachable bus.
 
-The audio-stack and xdg-portal checks run `systemctl --user show` in both builds:
-the sd-bus backend covers only the failed-unit queries.
+The audio-stack and xdg-portal checks run `systemctl --user show` in both builds,
+and time-sync runs the system-scope `systemctl show` in both builds, only when the
+clock is not synchronized. The sd-bus backend covers only the failed-unit queries.
 
 For the orphan-package check, you can likewise read the local pacman database
 directly via libalpm instead of shelling out to `pacman -Qdtq`:
@@ -338,7 +341,7 @@ tests/         integration tests (JSON + text goldens against examples/, CLI)
 ```
 
 The crate dependencies are `libc`, `serde`, and `toml`. `libc` covers the
-handful of syscalls std does not expose (`uname`, `statvfs`, `glob`, `access`);
+handful of syscalls std does not expose (`uname`, `statvfs`, `glob`, `access`, `adjtimex`);
 `serde` and `toml` parse the config file (`src/config.rs`). The optional
 `libsystemd` and `libalpm` features link those system libraries through small
 hand-written FFI modules (`src/checks/services_sdbus.rs`,

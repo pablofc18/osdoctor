@@ -11,7 +11,7 @@ The final C state is the `c-final` tag; it is not maintained and receives no fix
 
 ## Dependencies
 
-- `libc` covers the few syscalls std does not expose: `uname`, `statvfs`, `glob`, `access`, `kill`.
+- `libc` covers the few syscalls std does not expose: `uname`, `statvfs`, `glob`, `access`, `kill`, `adjtimex`.
 - `serde` and `toml` parse the config file. A hand-written TOML subset parser was rejected: valid TOML outside the subset would be refused, and it is code to maintain forever. This moved the MSRV to 1.85.
 - No CLI crate (`clap`) and no JSON crate: argument parsing and the JSON writer are small, hand-written and pinned by tests, and the JSON layout must stay byte-for-byte stable.
 - No subprocess crate (`wait-timeout`, `duct`) and no async runtime: none of them kills a whole process group, so `killpg` would be hand-written anyway, and the subprocess layer is the most security-sensitive point of the tool.
@@ -46,6 +46,12 @@ A check whose tool times out reports WARN ("did not respond"), not SKIP, because
 - They read each unit's state with `systemctl --user show` and a fixed property list, in both builds; the sd-bus backend covers only the failed-unit queries.
 - They never call the service itself: a D-Bus call to a portal or to PipeWire would start it, and a scan must not change what it inspects.
 - A unit that is inactive because its socket or D-Bus name starts it on first use counts as ready, not as a problem.
+
+## Clock synchronization (time-sync)
+
+- The clock state is the kernel's reading through `adjtimex(2)` with no modes set: synchronized while the maximum error is under 16 seconds, the kernel's own limit and the one systemd-timedated uses for `NTPSynchronized`, so osdoctor and `timedatectl` agree.
+- systemd-timedated is never asked, over sd-bus or through `timedatectl`: either call starts the service, and a scan must not start services. The `libsystemd` backend is therefore not used for this check.
+- Only when the clock is not synchronized, `systemctl show` reads the state of a fixed list of time sync services (systemd-timesyncd, chronyd, ntpd, openntpd) to tell a service that has not synchronized yet from no service at all.
 
 ## Parked: external check plugins (issue #5)
 
