@@ -60,7 +60,7 @@ fn bin_in(home: &Path) -> Command {
 }
 
 const SYSTEM_OFF_EXCEPT_TMP: &str =
-    "[checks]\nkernel-version = \"off\"\nkernel-modules-match = \"off\"\nroot-disk-space = \"off\"\nboot-disk-space = \"off\"\nmemory-info = \"off\"\nrecent-coredumps = \"off\"\n";
+    "[checks]\nkernel-version = \"off\"\nkernel-modules-match = \"off\"\nroot-disk-space = \"off\"\nboot-disk-space = \"off\"\nmemory-info = \"off\"\nrecent-coredumps = \"off\"\ntime-sync = \"off\"\n";
 
 #[test]
 fn version_prints_exact_line() {
@@ -272,7 +272,7 @@ fn config_flag_twice_exits_three() {
 
 #[test]
 fn strict_applies_after_overrides() {
-    let base = "[thresholds]\nmemory_warn_percent = 100\n[checks]\nkernel-version = \"off\"\nkernel-modules-match = \"off\"\nroot-disk-space = \"off\"\nboot-disk-space = \"off\"\ntmp-writable = \"off\"\nrecent-coredumps = \"off\"\n";
+    let base = "[thresholds]\nmemory_warn_percent = 100\n[checks]\nkernel-version = \"off\"\nkernel-modules-match = \"off\"\nroot-disk-space = \"off\"\nboot-disk-space = \"off\"\ntmp-writable = \"off\"\nrecent-coredumps = \"off\"\ntime-sync = \"off\"\n";
     let run = |extra: &str, strict: bool| {
         let (home, file) = config_home_with(&format!("{base}{extra}"));
         let mut cmd = bin_in(&home);
@@ -297,7 +297,7 @@ fn dev_null_config_means_defaults() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("kernel-version"));
 }
 
-const MEMORY_WARN_CONFIG: &str = "[checks]\nkernel-version = \"off\"\nkernel-modules-match = \"off\"\nroot-disk-space = \"off\"\nboot-disk-space = \"off\"\ntmp-writable = \"off\"\nrecent-coredumps = \"off\"\n\n[thresholds]\nmemory_warn_percent = 100\n";
+const MEMORY_WARN_CONFIG: &str = "[checks]\nkernel-version = \"off\"\nkernel-modules-match = \"off\"\nroot-disk-space = \"off\"\nboot-disk-space = \"off\"\ntmp-writable = \"off\"\nrecent-coredumps = \"off\"\ntime-sync = \"off\"\n\n[thresholds]\nmemory_warn_percent = 100\n";
 
 #[test]
 fn explain_flag_shows_explanations() {
@@ -444,7 +444,7 @@ fn recent_coredumps_reports_crashes() {
     let path = format!("{}:/usr/bin:/bin", bin_dir.display());
 
     let (home, file) = config_home_with(
-        "[checks]\nkernel-version = \"off\"\nkernel-modules-match = \"off\"\nroot-disk-space = \"off\"\nboot-disk-space = \"off\"\ntmp-writable = \"off\"\nmemory-info = \"off\"\n",
+        "[checks]\nkernel-version = \"off\"\nkernel-modules-match = \"off\"\nroot-disk-space = \"off\"\nboot-disk-space = \"off\"\ntmp-writable = \"off\"\nmemory-info = \"off\"\ntime-sync = \"off\"\n",
     );
     let out = bin_in(&home)
         .env("PATH", path)
@@ -582,7 +582,7 @@ fn checks_lists_every_check_by_group() {
         "{s}"
     );
     let lines = s.lines().filter(|l| l.starts_with("  ")).count();
-    assert_eq!(lines, 21, "{s}");
+    assert_eq!(lines, 22, "{s}");
 }
 
 #[test]
@@ -597,7 +597,7 @@ fn checks_json_lists_id_group_and_description() {
         ),
         "{s}"
     );
-    assert_eq!(json_ids(&s).len(), 21, "{s}");
+    assert_eq!(json_ids(&s).len(), 22, "{s}");
 }
 
 /// Listing the checks is how a user fixes a config with a bad check id, so

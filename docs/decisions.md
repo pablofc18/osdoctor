@@ -47,6 +47,12 @@ A check whose tool times out reports WARN ("did not respond"), not SKIP, because
 - They never call the service itself: a D-Bus call to a portal or to PipeWire would start it, and a scan must not change what it inspects.
 - A unit that is inactive because its socket or D-Bus name starts it on first use counts as ready, not as a problem.
 
+## Clock synchronization (time-sync)
+
+- The clock state is the kernel's reading through `adjtimex(2)` with no modes set: synchronized while the maximum error is under 16 seconds, the kernel's own limit and the one systemd-timedated uses for `NTPSynchronized`, so osdoctor and `timedatectl` agree.
+- systemd-timedated is never asked, over sd-bus or through `timedatectl`: either call starts the service, and a scan must not start services. The `libsystemd` backend is therefore not used for this check.
+- Only when the clock is not synchronized, `systemctl show` reads the state of a fixed list of time sync services (systemd-timesyncd, chronyd, ntpd, openntpd) to tell a service that has not synchronized yet from no service at all.
+
 ## Parked: external check plugins (issue #5)
 
 A design exists (drop-in executables in `$XDG_CONFIG_HOME/osdoctor/checks.d/`, opt-in, never as root, ownership and permission checks like ssh's `authorized_keys`, ID from the file name, `status<TAB>message[<TAB>detail]` output, 5 s timeout, 64 KiB output cap, control characters stripped).

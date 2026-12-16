@@ -13,6 +13,7 @@ The library exists so the integration tests under [`tests/`](../tests/) can call
 | [`checks/mod.rs`](../src/checks/mod.rs) | the `CHECKS` registry and the group runners in report order |
 | [`checks/system.rs`](../src/checks/system.rs) | kernel, modules, root and `/boot` space, `/tmp`, memory; syscalls and `/proc` only, never a subprocess |
 | [`checks/coredumps.rs`](../src/checks/coredumps.rs) | recent crashes for the System group through `coredumpctl`, kept apart so `system.rs` never runs a subprocess |
+| [`checks/timesync.rs`](../src/checks/timesync.rs) | clock synchronization for the System group: the kernel's reading through `adjtimex(2)`, and only when the clock is not synchronized the time sync services through `systemctl show`; never systemd-timedated |
 | [`checks/services.rs`](../src/checks/services.rs) | failed system and user units through `systemctl`, and the PipeWire audio units through `systemctl --user show`; `services_sdbus.rs` is the optional sd-bus backend for the failed units |
 | [`checks/packages.rs`](../src/checks/packages.rs) | pacman lock, log, orphans, `.pacnew`/`.pacsave`, days since the last full upgrade from the end of `pacman.log`; `packages_alpm.rs` is the optional libalpm backend |
 | [`checks/desktop/`](../src/checks/desktop/) | `mod.rs`: Wayland, Hyprland socket and `hyprctl configerrors`; `hypr.rs`: exec binds through `source =` includes; `waybar.rs`: scripts in Waybar command fields; `portal.rs`: the portal units through `systemctl --user show`, never the portals themselves |
@@ -45,7 +46,7 @@ The library exists so the integration tests under [`tests/`](../tests/) can call
 
 Failed-unit queries in services and orphan packages fetch data through a seam: a backend returns a typed `Query` (status, count, detail) and one shared `emit` function turns it into a `CheckResult`.
 The CLI backend and the native backend therefore cannot drift in wording ([`backends.md`](backends.md)).
-The audio-stack and xdg-portal checks have no seam: they read `systemctl --user show` directly in both builds.
+The audio-stack, xdg-portal and time-sync checks have no seam: they read `systemctl show` directly in both builds.
 
 ## Desktop scanners
 

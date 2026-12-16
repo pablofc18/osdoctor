@@ -9,6 +9,7 @@ pub mod services;
 #[cfg(feature = "libsystemd")]
 mod services_sdbus;
 pub mod system;
+pub mod timesync;
 
 use crate::config::Config;
 use crate::model::CheckResult;
@@ -32,7 +33,7 @@ const fn info(id: &'static str, group: &'static str, description: &'static str) 
 /// Every check, in report order. Kept one argument per line by hand, so
 /// rustfmt does not collapse the short entries.
 #[rustfmt::skip]
-pub const CHECKS: [CheckInfo; 21] = [
+pub const CHECKS: [CheckInfo; 22] = [
     info(
         "kernel-version",
         "System",
@@ -67,6 +68,11 @@ pub const CHECKS: [CheckInfo; 21] = [
         "recent-coredumps",
         "System",
         "Programs that crashed in the last 24 hours",
+    ),
+    info(
+        "time-sync",
+        "System",
+        "System clock is synchronized by NTP",
     ),
     info(
         "failed-system-services",
@@ -156,6 +162,7 @@ pub const LIST_HINT: &str = "run 'osdoctor checks' to list the known checks";
 pub fn run_system(results: &mut Vec<CheckResult>, cfg: &Config) {
     system::run(results, cfg);
     coredumps::run(results, cfg);
+    timesync::run(results, cfg);
 }
 
 pub fn run_services(results: &mut Vec<CheckResult>, cfg: &Config) {
@@ -210,7 +217,7 @@ mod tests {
 
     // Orchestration contract: all four groups run, contiguously, in
     // System -> Services -> Packages -> Desktop order. The fixed-shape groups
-    // always emit a known number of rows (System=7, Services=3, Packages=5);
+    // always emit a known number of rows (System=8, Services=3, Packages=5);
     // the Desktop group emits four one-row checks (Wayland, socket, config
     // errors, portal) plus host-dependent bind/script rows (>=1 each), so its
     // total is host-dependent and only bounded below.
@@ -233,7 +240,7 @@ mod tests {
         assert_eq!(order, ["System", "Services", "Packages", "Desktop"]);
 
         let count = |name: &str| groups.iter().filter(|&&g| g == name).count();
-        assert_eq!(count("System"), 7);
+        assert_eq!(count("System"), 8);
         assert_eq!(count("Services"), 3);
         assert_eq!(count("Packages"), 5);
         assert!(
@@ -290,6 +297,7 @@ mod tests {
             "tmp-writable",
             "memory-info",
             "recent-coredumps",
+            "time-sync",
         ]);
         let mut results = Vec::new();
         run_all(&mut results, &cfg);

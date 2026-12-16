@@ -1,7 +1,7 @@
 {
   "status": "fail",
   "summary": {
-    "ok": 19,
+    "ok": 20,
     "warn": 1,
     "fail": 1,
     "skip": 0
@@ -45,6 +45,11 @@
           "id": "recent-coredumps",
           "status": "ok",
           "message": "No crashes in the last 24 hours"
+        },
+        {
+          "id": "time-sync",
+          "status": "ok",
+          "message": "System clock is synchronized"
         }
       ]
     },
