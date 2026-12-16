@@ -194,7 +194,8 @@ osdoctor help
 combines with every other option: a check the config turns `off` stays off,
 and the modes, `--strict`, `--explain` and `--json` apply to the checks that
 run. An unknown or empty ID is a usage error (exit 3), and so is an ID from
-another group than the command runs (`osdoctor system --only waybar-scripts`).
+another group than the command runs (`osdoctor system --only waybar-scripts`). An argument that is not valid UTF-8
+is a usage error too.
 `osdoctor checks --json` prints the list as
 `{"checks": [{"id": ..., "group": ..., "description": ...}]}`.
 

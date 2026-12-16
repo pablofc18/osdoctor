@@ -788,3 +788,23 @@ fn xdg_portal_reports_a_missing_hyprland_backend() {
     );
     assert_eq!(out.status.code(), Some(1), "{s}");
 }
+
+// A non-UTF-8 argument used to panic with exit 101 (OSDO-19 B2).
+#[test]
+fn a_non_utf8_argument_is_a_usage_error() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let bad = OsStr::from_bytes(b"\xff");
+    for args in [
+        vec![OsStr::new("scan"), OsStr::new("--config"), bad],
+        vec![OsStr::new("scan"), OsStr::new("--only"), bad],
+        vec![bad],
+    ] {
+        let out = bin().args(&args).output().unwrap();
+        let e = stderr_of(&out);
+        assert_eq!(out.status.code(), Some(3), "{args:?}: {e}");
+        assert!(e.contains("is not valid UTF-8"), "{e}");
+        assert!(!e.contains("panicked"), "{e}");
+        assert_eq!(stdout_of(&out), "", "{args:?}");
+    }
+}

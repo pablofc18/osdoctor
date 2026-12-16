@@ -2,6 +2,7 @@
 //! exit code (0/1/2 from results, 3 for usage errors).
 
 use std::collections::BTreeSet;
+use std::ffi::OsString;
 
 use crate::checks;
 use crate::config::Config;
@@ -135,6 +136,28 @@ fn check_only_in_group(cmd: &Command, only: &BTreeSet<String>) -> Result<(), Str
         }
     }
     Ok(())
+}
+
+/// Run with the raw process arguments. An argument that is not valid UTF-8
+/// cannot name a command, option or check, so it is a usage error rather
+/// than something to guess a meaning for.
+pub fn run_os<I: IntoIterator<Item = OsString>>(args: I) -> i32 {
+    let mut strings = Vec::new();
+    for (i, arg) in args.into_iter().enumerate() {
+        match arg.into_string() {
+            Ok(s) => strings.push(s),
+            Err(raw) => {
+                return usage_error(
+                    &format!(
+                        "argument {i} is not valid UTF-8: '{}'",
+                        raw.to_string_lossy()
+                    ),
+                    false,
+                )
+            }
+        }
+    }
+    run(&strings)
 }
 
 pub fn run(args: &[String]) -> i32 {
