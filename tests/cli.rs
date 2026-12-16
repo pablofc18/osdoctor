@@ -657,6 +657,16 @@ fn only_with_an_unknown_check_is_a_usage_error() {
 }
 
 #[test]
+fn stderr_keeps_its_line_breaks_while_dropping_escapes() {
+    let out = bin().arg("--nope\x1bx").output().unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    assert!(!out.stderr.contains(&0x1b), "{:?}", out.stderr);
+    assert!(out.stderr.ends_with(b"\n"), "{:?}", out.stderr);
+    let e = stderr_of(&out);
+    assert!(e.lines().any(|l| l == "Usage:"), "{e}");
+}
+
+#[test]
 fn stderr_never_carries_the_escape_byte_of_an_argument() {
     let out = bin()
         .args(["scan", "--only", "bad\x1b]52;c;QUFB\x07id"])
