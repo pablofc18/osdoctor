@@ -22,7 +22,10 @@ pub fn json_escape(input: &str) -> String {
             '\t' => out.push_str("\\t"),
             '\u{08}' => out.push_str("\\b"),
             '\u{0c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            // DEL and C1 are valid in JSON but a terminal reads U+009B as CSI.
+            c if (c as u32) < 0x20 || ('\u{7f}'..='\u{9f}').contains(&c) => {
+                out.push_str(&format!("\\u{:04x}", c as u32))
+            }
             c => out.push(c),
         }
     }
@@ -141,6 +144,8 @@ mod tests {
         assert_eq!(json_escape("a\"b\\c"), "a\\\"b\\\\c");
         assert_eq!(json_escape("tab\tnl\n"), "tab\\tnl\\n");
         assert_eq!(json_escape("\u{01}"), "\\u0001");
+        assert_eq!(json_escape("\u{9b}31m"), "\\u009b31m");
+        assert_eq!(json_escape("\u{7f}\u{80}\u{a0}"), "\\u007f\\u0080\u{a0}");
     }
 
     #[test]
