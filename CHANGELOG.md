@@ -1,0 +1,103 @@
+# Changelog
+
+All notable changes to osdoctor are listed here, newest first.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Until 1.0, check IDs, the JSON schema and exit codes stay stable
+([docs/output.md](docs/output.md)).
+
+## [0.2.0] - 2026-12-16
+
+### Added
+
+- Nine new checks, 22 in all:
+  - System: `kernel-modules-match` (WARN when a reboot is likely pending after a
+    kernel upgrade), `boot-disk-space` (WARN and FAIL on a separate `/boot`),
+    `recent-coredumps` (crashes in the last 24 hours, via `coredumpctl`) and
+    `time-sync` (clock synchronization, via `adjtimex(2)`).
+  - Services: `audio-stack` (PipeWire and WirePlumber user services).
+  - Packages: `pacnew-files` (`.pacnew` and `.pacsave` files under `/etc`) and
+    `last-system-upgrade` (WARN after 30 days).
+  - Desktop: `hyprland-config-errors` (the errors `hyprctl configerrors`
+    reports) and `xdg-portal` (the portal services, and under Hyprland a WARN
+    when no installed portal offers a file chooser).
+- `osdoctor checks` lists every check ID with its group and description;
+  `osdoctor checks --json` prints the same list as JSON.
+- `osdoctor scan --only ID,ID` runs only the named checks. It may be repeated
+  and combines with `--strict`, `--explain` and `--json`. An unknown ID, an
+  empty ID or an ID from another group than the command runs is a usage error
+  (exit 3).
+- Configuration thresholds `boot_warn_mb`, `boot_fail_mb` and
+  `upgrade_warn_days`.
+- Contributors get [CONTRIBUTING.md](CONTRIBUTING.md), and vulnerabilities can
+  be reported privately; see [SECURITY.md](SECURITY.md).
+
+### Changed
+
+- Every subprocess has a 5 second limit. A `systemctl` that does not answer is a
+  WARN that names the scope.
+- The Hyprland bind check and the Waybar script check now add one row each,
+  however many items are missing, and list the items in the detail:
+  - `hyprland-binds`: `! 1 Hyprland bind command not found`, with the programs
+    in the detail. Before, each missing command had its own row, reading
+    `Hyprland bind references missing command: <name>`.
+  - `waybar-scripts`: `✗ 1 Waybar script not found`, with the paths in the
+    detail. Before, each missing script had its own row, reading
+    `Waybar config references missing script: <path>`.
+- `hyprland-binds` is SKIP when `$XDG_CONFIG_HOME/hypr/hyprland.lua` exists.
+  Hyprland loads that file instead of `hyprland.conf`, and osdoctor does not run
+  Lua, so the check does not read the config Hyprland uses.
+- `wayland-session` is SKIP ("Not in a graphical session") when
+  `XDG_SESSION_TYPE` is unset or `tty` and none of `WAYLAND_DISPLAY`, `DISPLAY`
+  and `HYPRLAND_INSTANCE_SIGNATURE` is set, as in cron, over SSH or in a timer.
+- `pacman-lock` and `pacman-log` are SKIP ("pacman not available") when pacman is
+  not installed.
+- `orphan-packages` is WARN, not SKIP, when pacman fails or does not answer
+  within 5 seconds. The WARN reads `Could not query orphan packages: pacman did
+  not respond within 5s`, or shows pacman's error line as the detail.
+- Long detail lines wrap at 80 columns in the text report, with the usual
+  indent. Lines the check breaks itself are kept (#30).
+- A config that is not a regular file (a directory, FIFO or socket) or is larger
+  than 1 MiB is an error (exit 3). `help`, `version` and `checks` never read the
+  config.
+- A command-line argument that is not valid UTF-8 is a usage error (exit 3).
+- `--only` that leaves no check to run exits 3 with a note on stderr and nothing
+  on stdout.
+- The text report and stderr replace control characters in messages and detail
+  lines with `?`, keeping line breaks, so a config error or an unknown `--only`
+  ID can no longer print terminal escape sequences. JSON output escapes DEL and
+  the C1 control range as `\u00XX`; its parsed text is unchanged.
+- The `libsystemd` build queries failed units over D-Bus with the same 5 second
+  limit. A bus that connects but does not answer is a WARN ("did not respond"),
+  and is not retried with `systemctl`.
+
+### Fixed
+
+- A stuck session bus held the failed-units check for about 90 seconds and then
+  reported SKIP with status OK and exit 0. It is now a WARN after 5 seconds.
+- The pacman checks follow the status rules in the man page: an unavailable tool
+  is SKIP, and a tool that fails or does not answer is WARN.
+- The hyprctl timeout and config-error explanations name `hyprctl configerrors`
+  and say that Hyprland reloads its config when a file is saved, unless
+  `misc:disable_autoreload` is set.
+
+### Build and packaging
+
+- CI builds, lints, tests and smoke-runs the `libsystemd` and `libalpm` features
+  together on Arch Linux, as the package builds them.
+- CI checks the declared minimum, Rust 1.85.0, for the default and combined
+  builds.
+
+## [0.1.0] - 2026-11-16
+
+The first release: a read-only command that diagnoses an Arch Linux desktop.
+
+- Thirteen checks in four groups: System (kernel version, root disk space,
+  `/tmp`, memory), Services (failed system and user units), Packages (pacman
+  lock, pacman log, orphan packages) and Desktop (Wayland session, Hyprland
+  socket, Hyprland bind commands, Waybar scripts).
+- `osdoctor scan` with the group commands `system`, `services`, `packages` and
+  `desktop`, and the modes `--json`, `--explain`, `--strict` and `--config`.
+- An optional TOML configuration file for thresholds and per-check modes.
+- Optional `libsystemd` (failed units over D-Bus) and `libalpm` (orphan packages)
+  builds.
+- A man page, `osdoctor(1)`.
