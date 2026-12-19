@@ -268,6 +268,9 @@ Rules:
 - A missing default config file means defaults. A missing `--config` file, a
   syntax error, an unknown key or check ID, or an invalid value is an error:
   `osdoctor: <message>` on stderr and exit code 3, with nothing on stdout.
+- If a group command or full scan runs no checks, it exits 3, explains the
+  problem on stderr, and writes nothing to stdout. A check that runs and
+  reports SKIP still counts as a result.
 - `--strict` is applied after the modes, so `warn` rows still fail under it.
 - A config that is not a regular file (a directory, a FIFO or a socket) or is
   larger than 1 MiB is an error too.
@@ -283,7 +286,7 @@ Rules:
 | `0`  | All checks passed (no warnings, no failures)                   |
 | `1`  | One or more warnings, no failures                              |
 | `2`  | One or more failures (or any warning under `--strict`)         |
-| `3`  | Invalid usage or an internal/tooling error                     |
+| `3`  | Invalid usage, no checks run, or an internal/tooling error      |
 
 A missing or invalid `MemAvailable` produces a warning instead of reporting zero
 available memory. This can make a scan exit with `1`, or `2` with `--strict`,

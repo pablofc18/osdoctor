@@ -1128,3 +1128,53 @@ fn hyprland_socket_endpoint_type_issue_58() {
     assert_eq!(socket.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&socket.stdout).contains("Hyprland socket detected"));
 }
+
+#[test]
+fn issue_55_empty_group_and_scan_are_errors() {
+    let dir = TempDir::new();
+    let group = dir.join("services.toml");
+    std::fs::write(&group, "[checks]\nfailed-system-services = \"off\"\nfailed-user-services = \"off\"\naudio-stack = \"off\"\n").unwrap();
+    let scan = dir.join("all.toml");
+    let mut config = String::from("[checks]\n");
+    for check in osdoctor::checks::CHECKS {
+        config.push_str(&format!("{} = \"off\"\n", check.id));
+    }
+    std::fs::write(&scan, config).unwrap();
+    for (command, config) in [("services", &group), ("scan", &scan)] {
+        for extra in [&[][..], &["--json", "--strict"][..]] {
+            let out = bin()
+                .arg(command)
+                .args(extra)
+                .arg("--config")
+                .arg(config)
+                .output()
+                .unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(3),
+                "{command} {extra:?}: {}",
+                stdout_of(&out)
+            );
+            assert!(out.stdout.is_empty(), "{command} {extra:?}");
+            assert!(
+                stderr_of(&out).contains("no checks ran"),
+                "{}",
+                stderr_of(&out)
+            );
+        }
+    }
+}
+
+#[test]
+fn issue_55_skip_is_a_real_check_result() {
+    let out = bin()
+        .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+        .args(["desktop", "--only", "hyprland-socket", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr_of(&out));
+    assert!(stderr_of(&out).is_empty());
+    let text = stdout_of(&out);
+    assert!(text.contains("\"id\": \"hyprland-socket\""), "{text}");
+    assert!(text.contains("\"status\": \"skip\""), "{text}");
+}

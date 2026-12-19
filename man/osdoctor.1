@@ -207,7 +207,10 @@ One or more warnings, but no failures.
 One or more failures (or, under \fB\-\-strict\fR, one or more warnings).
 .TP
 .B 3
-Invalid usage or an internal/tooling error.
+Invalid usage, no checks run, or an internal/tooling error. If a group command
+or full scan runs no checks, an explanation goes to standard error and nothing
+is written to standard output. A check that runs and reports SKIP still counts
+as a result.
 .SH ENVIRONMENT
 .TP
 .B XDG_SESSION_TYPE
