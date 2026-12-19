@@ -1,6 +1,6 @@
 pkgbase = osdoctor
 	pkgdesc = Linux desktop health checks for Arch/Hyprland systems
-	pkgver = 0.2.0
+	pkgver = 0.2.1
 	pkgrel = 1
 	url = https://github.com/pablofc18/osdoctor
 	arch = x86_64
@@ -14,7 +14,7 @@ pkgbase = osdoctor
 	depends = bubblewrap
 	optdepends = hyprland: Hyprland desktop/session checks
 	optdepends = waybar: Waybar configuration checks
-	source = osdoctor-0.2.0.tar.gz::https://github.com/pablofc18/osdoctor/archive/refs/tags/v0.2.0.tar.gz
-	sha256sums = 8cc9250b81b15ec7601042ca7e4edf829feab94ea81150687f43b1d4e7a31807
+	source = osdoctor-0.2.1.tar.gz::https://github.com/pablofc18/osdoctor/archive/refs/tags/v0.2.1.tar.gz
+	sha256sums = a4d78321c8b087f627cd297c0d1362efc3d8d0f7de0100f6046f9e19df25f21e
 
 pkgname = osdoctor
