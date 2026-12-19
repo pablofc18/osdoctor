@@ -201,6 +201,52 @@ pub fn run_all(results: &mut Vec<CheckResult>, cfg: &Config) {
     desktop::run(results, cfg);
 }
 
+fn unexpected_query_failure(
+    id: &'static str,
+    group: &'static str,
+    context: &str,
+    tool: &str,
+    exit: crate::util::exec::Exit,
+    stdout: &str,
+    stderr: &str,
+) -> Option<CheckResult> {
+    use crate::util::exec::Exit;
+    if matches!(
+        exit,
+        Exit::Code(0) | Exit::TimedOut | Exit::OutputLimit | Exit::CaptureFailed
+    ) {
+        return None;
+    }
+    let unrelated = if tool == "systemctl" {
+        stderr.contains("System has not been booted with systemd as init system")
+            || stderr.contains("Failed to connect to bus: No medium found")
+            || stderr.contains("Failed to connect to bus: No such file or directory")
+    } else {
+        stdout.starts_with("Couldn't connect to ") || stderr.starts_with("Couldn't connect to ")
+    };
+    if matches!(exit, Exit::Code(_)) && unrelated {
+        return None;
+    }
+    let reason = match exit {
+        Exit::Code(code) => format!("exited with status {code}"),
+        Exit::Signaled => "was terminated".to_string(),
+        Exit::SpawnFailed => "could not be started".to_string(),
+        _ => unreachable!(),
+    };
+    let mut detail = crate::util::strings::Detail::new(1024);
+    let diagnostic = if stderr.trim().is_empty() {
+        stdout
+    } else {
+        stderr
+    };
+    detail.append(&crate::util::strings::printable(diagnostic.trim()));
+    Some(CheckResult::problem(
+        id, group, CheckStatus::Warn, format!("{context}: {tool} {reason}"),
+        detail.into_string(),
+        "The query failed unexpectedly, so this check could not determine the current state. Check the diagnostic and the service or session logs for the cause.",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

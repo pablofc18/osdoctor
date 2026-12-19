@@ -159,6 +159,11 @@ behaves sensibly on hosts without a reachable bus. A bus that connects but
 does not answer within 5 seconds is reported as a warning ("did not respond"),
 as with `systemctl`, and is not retried with it.
 
+Unexpected `systemctl` or `hyprctl` query failures in the failed-unit, audio,
+portal and Hyprland config checks report WARN with bounded, sanitized diagnostic
+text. With no failures, warnings make the scan exit 1, or 2 with `--strict`.
+Missing tools and confirmed unavailable sessions remain SKIP.
+
 The audio-stack and xdg-portal checks run `systemctl --user show` in both builds,
 and time-sync runs the system-scope `systemctl show` in both builds, only when the
 clock is not synchronized. The sd-bus backend covers only the failed-unit queries.

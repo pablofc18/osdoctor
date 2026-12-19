@@ -1,7 +1,7 @@
 //! Services checks: failed system/user units, and the PipeWire audio stack.
 //!
 //! The failed-unit lookup sits behind a small backend seam. `query_systemctl`
-//! runs `systemctl --failed` (fixed argument list, stderr discarded). When
+//! runs `systemctl --failed` with a fixed argument list. When
 //! built with the `libsystemd` feature, `services_sdbus::query` asks the
 //! systemd manager directly over D-Bus and is tried first, falling back to
 //! systemctl only on a hard bus error. `emit` turns either backend's result
@@ -29,6 +29,7 @@ pub enum Scope {
 pub enum QueryStatus {
     Ok,
     NoSession,
+    QueryFailed,
     IncompleteOutput(&'static str),
     Unavailable,
     /// The query did not answer within the subprocess time limit: systemctl was
@@ -92,6 +93,10 @@ why it failed."
             "systemctl",
             reason,
         )),
+        QueryStatus::QueryFailed => {
+            results.push(CheckResult::problem(id, GROUP, CheckStatus::Warn, format!("Could not check {noun} services"), &q.detail,
+                "The query failed unexpectedly, so this check could not determine the current state. Check the diagnostic and the service or session logs for the cause."));
+        }
         QueryStatus::NoSession => {
             let msg = match scope {
                 Scope::User => "No systemd user session available",
@@ -142,12 +147,8 @@ fn count_units(out: &str) -> (i32, String) {
     (count, detail.into_string())
 }
 
-/// Turn a systemctl (stdout, exit) into a Query. A timeout is its own status. A
-/// non-zero (or absent) exit means the manager could not be queried: for the user scope there is no
-/// user session, for the system scope no reachable system bus. Both map to
-/// NoSession (a Skip) rather than a false "no failed services" OK. `systemctl
-/// --failed` exits 0 even when units have failed, so a clean exit is parsed for
-/// the unit list.
+/// Classify output after unexpected failures have been handled by the caller.
+/// `systemctl --failed` exits 0 even when units have failed.
 fn classify(exit: Exit, out: &str) -> Query {
     if exit == Exit::TimedOut {
         return Query {
@@ -191,6 +192,29 @@ fn query_systemctl(scope: Scope) -> Query {
         Scope::User => &["--user", "--failed", "--no-legend", "--plain"],
     };
     let c = run_capture("systemctl", args);
+    let id = match scope {
+        Scope::System => "failed-system-services",
+        Scope::User => "failed-user-services",
+    };
+    let noun = match scope {
+        Scope::System => "system",
+        Scope::User => "user",
+    };
+    if let Some(result) = super::unexpected_query_failure(
+        id,
+        GROUP,
+        &format!("Could not check {noun} services"),
+        "systemctl",
+        c.exit,
+        &c.stdout,
+        &c.stderr,
+    ) {
+        return Query {
+            status: QueryStatus::QueryFailed,
+            count: 0,
+            detail: format!("{}; {}", result.message, result.detail),
+        };
+    }
     classify(c.exit, &c.stdout)
 }
 
@@ -404,7 +428,19 @@ fn check_audio(results: &mut Vec<CheckResult>) {
     let mut args = vec!["--user", "show", "--property=Id,LoadState,ActiveState"];
     args.extend(AUDIO_UNITS);
     let c = run_capture("systemctl", &args);
-    results.push(audio_result(Some((c.exit, &c.stdout))));
+    if let Some(result) = super::unexpected_query_failure(
+        AUDIO_ID,
+        GROUP,
+        "Could not check audio services",
+        "systemctl",
+        c.exit,
+        &c.stdout,
+        &c.stderr,
+    ) {
+        results.push(result);
+    } else {
+        results.push(audio_result(Some((c.exit, &c.stdout))));
+    }
 }
 
 pub fn run(results: &mut Vec<CheckResult>, cfg: &Config) {
@@ -584,10 +620,7 @@ mod tests {
 
     #[test]
     fn classify_nonzero_exit_is_no_session() {
-        // A non-zero systemctl exit means the manager/bus could not be queried
-        // (no user session, or no reachable system bus). Either is a Skip, not
-        // a false "no failed services" OK - including the system scope, which
-        // previously ignored the exit code.
+        // Unexpected failures are handled before this classifier is called.
         let q = classify(Exit::Code(1), "");
         assert_eq!(q.status, QueryStatus::NoSession);
         assert_eq!(q.count, 0);

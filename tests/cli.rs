@@ -1178,3 +1178,78 @@ fn issue_55_skip_is_a_real_check_result() {
     assert!(text.contains("\"id\": \"hyprland-socket\""), "{text}");
     assert!(text.contains("\"status\": \"skip\""), "{text}");
 }
+
+#[test]
+fn issue_57_unexpected_query_errors_are_warnings() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    for tool in ["systemctl", "hyprctl"] {
+        let path = dir.join(tool);
+        std::fs::write(
+            &path,
+            "#!/bin/sh\nprintf 'I/O error\\033[31m\\n' >&2\nexit 2\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let only = if cfg!(feature = "libsystemd") {
+        "audio-stack,xdg-portal,hyprland-config-errors"
+    } else {
+        "failed-system-services,failed-user-services,audio-stack,xdg-portal,hyprland-config-errors"
+    };
+    let out = bin_in(&dir)
+        .env("PATH", &*dir)
+        .env("HYPRLAND_INSTANCE_SIGNATURE", "test")
+        .env("XDG_SESSION_TYPE", "wayland")
+        .args(["scan", "--only", only, "--json", "--explain"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    let checks = if cfg!(feature = "libsystemd") { 3 } else { 5 };
+    assert_eq!(
+        text.matches("\"status\": \"warn\"").count(),
+        checks + 1,
+        "{text}"
+    );
+    assert_eq!(text.matches("I/O error?[31m").count(), checks, "{text}");
+    assert!(!text.contains('\u{1b}'));
+
+    std::fs::write(
+        dir.join("systemctl"),
+        "#!/bin/sh\nprintf 'Failed to connect to bus: No medium found\\n' >&2\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("hyprctl"), "#!/bin/sh\nprintf \"Couldn't connect to /run/user/1000/hypr/test/.socket.sock. (4)\\n\"\nexit 4\n").unwrap();
+    let skipped = bin_in(&dir)
+        .env("PATH", &*dir)
+        .env("HYPRLAND_INSTANCE_SIGNATURE", "test")
+        .env("XDG_SESSION_TYPE", "wayland")
+        .args(["scan", "--only", only, "--json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(skipped.stdout).unwrap();
+    assert_eq!(skipped.status.code(), Some(0), "{text}");
+    assert_eq!(
+        text.matches("\"status\": \"skip\"").count(),
+        checks,
+        "{text}"
+    );
+
+    std::fs::remove_file(dir.join("systemctl")).unwrap();
+    std::fs::remove_file(dir.join("hyprctl")).unwrap();
+    let absent = bin_in(&dir)
+        .env("PATH", &*dir)
+        .env("HYPRLAND_INSTANCE_SIGNATURE", "test")
+        .env("XDG_SESSION_TYPE", "wayland")
+        .args(["scan", "--only", only, "--json"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8(absent.stdout).unwrap();
+    assert_eq!(absent.status.code(), Some(0), "{text}");
+    assert_eq!(
+        text.matches("\"status\": \"skip\"").count(),
+        checks,
+        "{text}"
+    );
+}
