@@ -451,7 +451,12 @@ fn sandboxed_package_query_does_not_inherit_extra_descriptors() {
     } else {
         (1, "read-only sandbox unavailable")
     };
-    assert_eq!(out.status.code(), Some(exit), "{stdout}");
+    assert_eq!(
+        out.status.code(),
+        Some(exit),
+        "{stdout}\nstderr: {}",
+        stderr_of(&out)
+    );
     assert!(stdout.contains(message), "{stdout}");
 }
 
@@ -486,7 +491,7 @@ fn hung_pacman_is_a_warning_instead_of_a_skip() {
     } else {
         "Could not query orphan packages: read-only sandbox unavailable"
     };
-    assert!(s.contains(expected), "{s}");
+    assert!(s.contains(expected), "{s}\nstderr: {}", stderr_of(&out));
     assert!(s.contains("\"status\": \"warn\""), "{s}");
     assert_eq!(out.status.code(), Some(1), "{s}");
 }

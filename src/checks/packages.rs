@@ -197,7 +197,18 @@ pub fn orphan_query_worker(args: &[std::ffi::OsString]) -> Option<i32> {
     if args.len() != 1 || args[0] != WORKER {
         return None;
     }
-    if !protected_view() || !only_standard_descriptors_inherited() {
+    if !protected_view() {
+        eprintln!(
+            "diagnostic: protected_view failed: {}",
+            std::io::Error::last_os_error()
+        );
+        return Some(1);
+    }
+    if !only_standard_descriptors_inherited() {
+        eprintln!(
+            "diagnostic: descriptor check failed: {}",
+            std::io::Error::last_os_error()
+        );
         return Some(1);
     }
     #[cfg(feature = "libalpm")]
@@ -219,15 +230,31 @@ fn protected_view() -> bool {
     let mut fs = std::mem::MaybeUninit::<libc::statfs>::uninit();
     // SAFETY: this is a C string and statfs initializes fs on success.
     if unsafe { libc::statfs(c"/proc/self/mountinfo".as_ptr(), fs.as_mut_ptr()) } != 0 {
+        eprintln!(
+            "diagnostic: statfs mountinfo: {}",
+            std::io::Error::last_os_error()
+        );
         return false;
     }
     // SAFETY: the successful statfs call initialized the structure.
     if unsafe { fs.assume_init() }.f_type != libc::PROC_SUPER_MAGIC {
+        eprintln!("diagnostic: mountinfo is not procfs");
         return false;
     }
-    crate::util::fs::read_file("/proc/self/mountinfo", 1024 * 1024)
-        .as_deref()
-        .is_some_and(all_mounts_read_only)
+    match crate::util::fs::read_file_bytes("/proc/self/mountinfo", 1024 * 1024) {
+        Ok(data) => {
+            let data = String::from_utf8_lossy(&data);
+            let ok = all_mounts_read_only(&data);
+            if !ok {
+                eprintln!("diagnostic: writable or invalid mount in mountinfo: {data}");
+            }
+            ok
+        }
+        Err(err) => {
+            eprintln!("diagnostic: reading mountinfo: {err:?}");
+            false
+        }
+    }
 }
 
 fn only_standard_descriptors_inherited() -> bool {
@@ -289,6 +316,7 @@ fn classify_worker(c: Captured) -> Query {
     if let Some(stderr) = c.stderr.strip_prefix(PACMAN_READY) {
         return classify(c.exit, &c.stdout, stderr);
     }
+    eprintln!("diagnostic: worker exit {:?}, stderr: {}", c.exit, c.stderr);
     issue(QueryStatus::Unprotected, "")
 }
 
