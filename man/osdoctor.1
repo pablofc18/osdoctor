@@ -213,7 +213,8 @@ or \fBtty\fR and none of \fBWAYLAND_DISPLAY\fR, \fBDISPLAY\fR and
 check runs only in a Wayland or X11 session, or under Hyprland.
 .TP
 .B HYPRLAND_INSTANCE_SIGNATURE ", " XDG_RUNTIME_DIR
-Used to locate the Hyprland IPC socket. Under Hyprland the portal check also
+Used to locate the Hyprland IPC socket. The socket check verifies its file type
+without connecting; it does not test whether Hyprland responds. Under Hyprland the portal check also
 expects the Hyprland portal backend, and warns when no portal file in
 /usr/share/xdg-desktop-portal/portals lists FileChooser (the Hyprland backend
 offers screen sharing and screenshots only; file dialogs usually come from

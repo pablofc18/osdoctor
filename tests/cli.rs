@@ -1097,3 +1097,32 @@ fn a_non_utf8_program_path_does_not_stop_a_run() {
     );
     assert!(out.status.success(), "{}", stderr_of(&out));
 }
+
+#[test]
+fn hyprland_socket_endpoint_type_issue_58() {
+    use std::os::unix::net::UnixListener;
+    let dir = TempDir::new();
+    let parent = dir.join("hypr/test-instance");
+    std::fs::create_dir_all(&parent).unwrap();
+    let endpoint = parent.join(".socket.sock");
+    let run = || {
+        bin_in(&dir)
+            .env("XDG_RUNTIME_DIR", &*dir)
+            .env("HYPRLAND_INSTANCE_SIGNATURE", "test-instance")
+            .args(["scan", "--only", "hyprland-socket", "--json"])
+            .output()
+            .unwrap()
+    };
+    let missing = run();
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stdout).contains("Hyprland socket not found"));
+    std::fs::write(&endpoint, "not a socket").unwrap();
+    let file = run();
+    assert_eq!(file.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&file.stdout).contains("Hyprland endpoint is not a socket"));
+    std::fs::remove_file(&endpoint).unwrap();
+    let _listener = UnixListener::bind(&endpoint).unwrap();
+    let socket = run();
+    assert_eq!(socket.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&socket.stdout).contains("Hyprland socket detected"));
+}

@@ -122,7 +122,7 @@ pub const CHECKS: [CheckInfo; 22] = [
     info(
         "hyprland-socket",
         "Desktop",
-        "Hyprland IPC socket exists",
+        "Hyprland IPC path is a Unix socket",
     ),
     info(
         "hyprland-config-errors",

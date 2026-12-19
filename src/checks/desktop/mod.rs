@@ -9,8 +9,9 @@ pub(crate) mod waybar;
 use crate::config::Config;
 use crate::model::{CheckResult, CheckStatus};
 use crate::util::exec::{run_capture, Exit, DEFAULT_TIMEOUT};
-use crate::util::fs::{file_exists, is_executable_in_path};
+use crate::util::fs::is_executable_in_path;
 use crate::util::strings::floor_char_boundary;
+use std::os::unix::fs::FileTypeExt;
 
 const GROUP: &str = "Desktop";
 
@@ -105,25 +106,24 @@ login by systemd-logind and is often lost under sudo or in a stripped environmen
         return;
     }
     let path = format!("{xdg}/hypr/{sig}/.socket.sock");
-    if file_exists(&path) {
-        results.push(CheckResult::new(
-            "hyprland-socket",
-            GROUP,
-            CheckStatus::Ok,
-            "Hyprland socket detected",
-            "",
-        ));
-    } else {
-        results.push(CheckResult::problem(
-            "hyprland-socket",
-            GROUP,
-            CheckStatus::Warn,
-            "Hyprland socket not found",
-            path,
+    match std::fs::metadata(&path) {
+        Ok(metadata) if metadata.file_type().is_socket() => results.push(CheckResult::new(
+            "hyprland-socket", GROUP, CheckStatus::Ok, "Hyprland socket detected", "",
+        )),
+        Ok(_) => results.push(CheckResult::problem(
+            "hyprland-socket", GROUP, CheckStatus::Warn, "Hyprland endpoint is not a socket", path,
+            "The expected Hyprland IPC path exists but is not a Unix socket, so tools cannot use it to communicate with Hyprland. Check the instance signature and runtime directory.",
+        )),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => results.push(CheckResult::problem(
+            "hyprland-socket", GROUP, CheckStatus::Warn, "Hyprland socket not found", path,
             "HYPRLAND_INSTANCE_SIGNATURE is set, but its socket does not exist under \
 XDG_RUNTIME_DIR, so hyprctl and other tools cannot talk to Hyprland. Hyprland may have exited \
 and left the variable behind, or this shell belongs to another user or Hyprland instance.",
-        ));
+        )),
+        Err(err) => results.push(CheckResult::problem(
+            "hyprland-socket", GROUP, CheckStatus::Warn, "Could not inspect Hyprland socket", format!("{path}: {err}"),
+            "The Hyprland IPC path could not be inspected, so its type is unknown. Check access to the runtime directory and the instance signature.",
+        )),
     }
 }
 

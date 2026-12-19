@@ -107,7 +107,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | Packages | `pacnew-files`            | `*.pacnew` / `*.pacsave` files under `/etc` (WARN = configs awaiting review; unreadable directories are skipped; SKIP without pacman) |
 | Packages | `last-system-upgrade`     | Days since the last `starting full system upgrade` in the last 4 MiB of `/var/log/pacman.log` (WARN after 30 days; SKIP without pacman or a readable log) |
 | Desktop  | `wayland-session`         | `XDG_SESSION_TYPE=wayland` (WARN when unset or another type; SKIP when unset or `tty` and no `WAYLAND_DISPLAY`, `DISPLAY` or `HYPRLAND_INSTANCE_SIGNATURE` is set) |
-| Desktop  | `hyprland-socket`         | Hyprland IPC socket exists (SKIP when not running Hyprland)          |
+| Desktop  | `hyprland-socket`         | Hyprland IPC path is a Unix socket (does not test responsiveness; SKIP when not running Hyprland)          |
 | Desktop  | `hyprland-config-errors`  | `hyprctl configerrors` reports no errors (FAIL lists them; SKIP when Hyprland or `hyprctl` is not available) |
 | Desktop  | `hyprland-binds`          | The program of each `exec` bind resolves to an executable (one WARN row counts the commands not found and lists them in the detail; follows `source =` includes, expands `$variables`); SKIP when `hyprland.lua` exists, because Hyprland then ignores `hyprland.conf` and Lua is not run |
 | Desktop  | `waybar-scripts`          | Local scripts run by Waybar command fields (`exec`, `exec-*`, `on-*`) exist (one FAIL row counts the missing scripts and lists them in the detail) |
