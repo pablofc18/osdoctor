@@ -5,12 +5,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Until 1.0, check IDs, the JSON schema and exit codes stay stable
 ([docs/output.md](docs/output.md)).
 
-## [Unreleased]
+## [0.2.1] - 2026-12-19
 
 ### Fixed
 
 - Missing or invalid `MemAvailable` now reports unknown memory as WARN instead
   of OK with zero available. A scan can consequently exit 1, or 2 with `--strict`.
+- A scan that runs no checks now exits 3 with a usage error, rather than
+  reporting an empty successful scan.
+- Unexpected failures from `systemctl` and `hyprctl` queries now report WARN
+  instead of SKIP, including the failed-units, portal and Hyprland checks.
+  Warnings exit 1, or 2 with `--strict`.
 
 ## [0.2.0] - 2026-12-16
 
