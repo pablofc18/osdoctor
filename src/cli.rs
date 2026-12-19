@@ -274,6 +274,10 @@ pub fn run(args: &[String]) -> i32 {
         Command::Checks | Command::Version | Command::Help => unreachable!(),
     }
 
+    if results.is_empty() {
+        write_stderr("osdoctor: no checks ran\n");
+        return EXIT_USAGE;
+    }
     config.apply_overrides(&mut results);
 
     let printed = if json {

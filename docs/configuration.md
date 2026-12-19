@@ -26,4 +26,4 @@ This page is how [`src/config.rs`](../src/config.rs) behaves.
 4. `warn` and `fail` modes rewrite results that are already WARN or FAIL. OK and SKIP rows are never changed, and the explanation stays the same.
 5. `--strict` is applied last, to the exit code only: under it a WARN exits 2. It does not change the JSON `status`.
 
-A group whose checks are all off disappears from the report.
+A group whose checks are all off disappears from the report. If the selected group command or full scan runs no checks, it exits 3 with an explanation on stderr and nothing on stdout. A check that runs and returns SKIP is still a result.
