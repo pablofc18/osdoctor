@@ -103,6 +103,9 @@ or access to it is restricted, for example in a sandbox.";
 const EXPLAIN_MEM_UNPARSEABLE: &str = "/proc/meminfo was read but has no MemTotal line in the \
 expected format, so available memory is unknown. This can happen with an unusual kernel or \
 a sandbox that replaces the file.";
+const EXPLAIN_MEM_AVAILABLE_UNKNOWN: &str = "The MemAvailable reading in /proc/meminfo is missing \
+or invalid, so available memory is unknown. This can happen with an unusual kernel or a sandbox \
+that replaces the file.";
 const EXPLAIN_MEM_LOW: &str = "Available memory is below the configured percentage of total \
 memory, so the system may slow down, swap heavily, or have programs killed when it runs out. \
 Look for programs using a lot of memory in a process monitor such as top or htop.";
@@ -124,8 +127,12 @@ fn memory_result(content: Option<&str>, t: &Thresholds) -> CheckResult {
     for line in content.lines() {
         if let Some(v) = parse_meminfo_line(line, "MemTotal:") {
             total_kb = Some(v);
-        } else if let Some(v) = parse_meminfo_line(line, "MemAvailable:") {
-            avail_kb = Some(v);
+        } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            let mut fields = rest.split_whitespace();
+            avail_kb = match (fields.next(), fields.next(), fields.next()) {
+                (Some(value), Some("kB"), None) => value.parse::<u64>().ok(),
+                _ => None,
+            };
         }
         if total_kb.is_some() && avail_kb.is_some() {
             break;
@@ -141,10 +148,19 @@ fn memory_result(content: Option<&str>, t: &Thresholds) -> CheckResult {
             EXPLAIN_MEM_UNPARSEABLE,
         );
     };
+    let Some(avail) = avail_kb else {
+        return CheckResult::problem(
+            "memory-info",
+            GROUP,
+            CheckStatus::Warn,
+            "Available memory unknown (missing or invalid MemAvailable)",
+            "",
+            EXPLAIN_MEM_AVAILABLE_UNKNOWN,
+        );
+    };
     let total_mb = total_kb / 1024;
-    let avail = avail_kb.unwrap_or(0);
     let avail_mb = avail / 1024;
-    if avail_kb.is_some() && total_kb > 0 && memory_low(avail, total_kb, t) {
+    if total_kb > 0 && memory_low(avail, total_kb, t) {
         CheckResult::problem(
             "memory-info",
             GROUP,
@@ -506,6 +522,28 @@ mod tests {
         let unknown = disk_result(None, &t);
         assert_eq!(unknown.status, CheckStatus::Warn);
         assert_ne!(unknown.explain, warn.explain);
+    }
+
+    #[test]
+    fn issue_56_unknown_and_zero_available_memory() {
+        let t = Thresholds::default();
+        for content in [
+            "MemTotal: 1048576 kB\n",
+            "MemTotal: 1048576 kB\nMemAvailable: invalid kB\n",
+            "MemTotal: 1048576 kB\nMemAvailable: 123junk kB\n",
+        ] {
+            let result = memory_result(Some(content), &t);
+            assert_eq!(result.status, CheckStatus::Warn);
+            assert_eq!(
+                result.message,
+                "Available memory unknown (missing or invalid MemAvailable)"
+            );
+            assert!(!result.explain.is_empty());
+        }
+        let zero = memory_result(Some("MemTotal: 1048576 kB\nMemAvailable: 0 kB\n"), &t);
+        assert_eq!(zero.status, CheckStatus::Warn);
+        assert_eq!(zero.message, "Low available memory: 0 MB of 1024 MB");
+        assert!(!zero.explain.is_empty());
     }
 
     #[test]
