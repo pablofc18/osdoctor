@@ -38,6 +38,9 @@ The smoke run only asserts that `scan` runs and that `--json` is valid JSON: a C
 
 Tests must pass on any machine, with or without Hyprland, Waybar, pacman or a session bus, and must never read the developer's real config.
 
+- For package-query verification, run on Linux with Bubblewrap and user namespaces.
+  Expose only disposable pacman data through an outer namespace. A runner that cannot
+  start the read-only sandbox verifies the warning instead of making an unprotected query.
 - [`tests/cli.rs`](../tests/cli.rs) starts the binary through `bin()`, which points `HOME` and `XDG_CONFIG_HOME` at a missing directory; `bin_in(dir)` gives a test its own config home.
 - Unit tests that set or read environment variables hold `crate::ENV_MUTEX`, because concurrent `set_var` and `getenv` is undefined behavior.
 - Fixtures go in fresh temp directories (`crate::unique_dir`, `TempDir` in [`tests/cli.rs`](../tests/cli.rs)) that the test removes.

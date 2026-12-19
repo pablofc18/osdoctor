@@ -165,7 +165,7 @@ fn memory_result(content: Option<&str>, t: &Thresholds) -> CheckResult {
 }
 
 fn run_memory(results: &mut Vec<CheckResult>, t: &Thresholds) {
-    let content = std::fs::read_to_string("/proc/meminfo").ok();
+    let content = crate::util::fs::read_file("/proc/meminfo", 64 * 1024);
     results.push(memory_result(content.as_deref(), t));
 }
 

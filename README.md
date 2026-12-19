@@ -103,11 +103,11 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | Services | `audio-stack`             | PipeWire, WirePlumber and, when installed, pipewire-pulse user services are running or waiting on their socket, via `systemctl --user show` (WARN lists the units that are not; SKIP without a user session or PipeWire) |
 | Packages | `pacman-lock`             | `/var/lib/pacman/db.lck` present → FAIL (SKIP without pacman)        |
 | Packages | `pacman-log`              | `/var/log/pacman.log` exists and is readable (SKIP without pacman)   |
-| Packages | `orphan-packages`         | Orphans via libalpm or `pacman -Qdtq` (SKIP without pacman; WARN when pacman fails or does not respond within 5 s) |
+| Packages | `orphan-packages`         | Orphans via libalpm or `pacman -Qdtq` in a read-only sandbox (WARN if the query or sandbox fails; SKIP if no backend is installed) |
 | Packages | `pacnew-files`            | `*.pacnew` / `*.pacsave` files under `/etc` (WARN = configs awaiting review; unreadable directories are skipped; SKIP without pacman) |
 | Packages | `last-system-upgrade`     | Days since the last `starting full system upgrade` in the last 4 MiB of `/var/log/pacman.log` (WARN after 30 days; SKIP without pacman or a readable log) |
 | Desktop  | `wayland-session`         | `XDG_SESSION_TYPE=wayland` (WARN when unset or another type; SKIP when unset or `tty` and no `WAYLAND_DISPLAY`, `DISPLAY` or `HYPRLAND_INSTANCE_SIGNATURE` is set) |
-| Desktop  | `hyprland-socket`         | Hyprland IPC socket exists (SKIP when not running Hyprland)          |
+| Desktop  | `hyprland-socket`         | Hyprland IPC path is a Unix socket (does not test responsiveness; SKIP when not running Hyprland)          |
 | Desktop  | `hyprland-config-errors`  | `hyprctl configerrors` reports no errors (FAIL lists them; SKIP when Hyprland or `hyprctl` is not available) |
 | Desktop  | `hyprland-binds`          | The program of each `exec` bind resolves to an executable (one WARN row counts the commands not found and lists them in the detail; follows `source =` includes, expands `$variables`); SKIP when `hyprland.lua` exists, because Hyprland then ignores `hyprland.conf` and Lua is not run |
 | Desktop  | `waybar-scripts`          | Local scripts run by Waybar command fields (`exec`, `exec-*`, `on-*`) exist (one FAIL row counts the missing scripts and lists them in the detail) |
@@ -173,6 +173,15 @@ cargo build --release --features libalpm
 This needs libalpm (provided by `pacman` on Arch). The libalpm backend is tried
 first and falls back to `pacman -Qdtq` on a hard error. The two features are
 independent and can be combined: `--features libsystemd,libalpm`.
+
+Both orphan-query paths need Bubblewrap at `/usr/bin/bwrap`, working user
+namespaces, and Linux 5.11 or newer. Without the sandbox, the check reports WARN and
+makes no query. This does not affect the other checks.
+
+Each tool response has a five-second deadline and a shared 1 MiB stdout and
+stderr limit. A check [warns when a tool exceeds that limit](examples/limited-tool-output.txt)
+instead of parsing a partial response. Diagnostic file reads have per-file
+byte limits and a five-second deadline.
 
 ---
 

@@ -11,6 +11,7 @@ pkgbase = osdoctor
 	depends = gcc-libs
 	depends = systemd-libs
 	depends = pacman
+	depends = bubblewrap
 	optdepends = hyprland: Hyprland desktop/session checks
 	optdepends = waybar: Waybar configuration checks
 	source = osdoctor-0.2.0.tar.gz::https://github.com/pablofc18/osdoctor/archive/refs/tags/v0.2.0.tar.gz

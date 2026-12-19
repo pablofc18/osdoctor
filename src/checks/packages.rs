@@ -2,18 +2,18 @@
 //! .pacnew/.pacsave files under /etc, and days since the last full system
 //! upgrade.
 //!
-//! The orphan-package lookup sits behind a small backend seam. `query_pacman`
-//! runs `pacman -Qdtq`; when built with the `libalpm` feature,
-//! `packages_alpm::query` reads the local pacman database directly and is
-//! tried first, falling back to pacman only on a hard error. `emit` turns
-//! either backend's result into the check output, so both share wording.
+//! The read-only worker runs `pacman -Qdtq`. With the `libalpm` feature it
+//! tries the native query first and invokes pacman only on a hard error.
+//! `emit` keeps their wording aligned.
 
 use crate::config::{Config, Thresholds};
 use crate::model::{CheckResult, CheckStatus};
-use crate::util::exec::{run_capture, Exit, DEFAULT_TIMEOUT};
+use crate::util::exec::{capture, Captured, Exit, DEFAULT_TIMEOUT};
 use crate::util::fs::{file_exists, file_readable, is_executable_in_path, read_tail};
 use crate::util::strings::{printable, Detail};
+use std::os::unix::process::CommandExt;
 use std::path::Path;
+use std::process::Command;
 
 const GROUP: &str = "Packages";
 pub(crate) const DETAIL_CAP: usize = 1024;
@@ -38,6 +38,8 @@ pub enum QueryStatus {
     Unavailable,
     /// pacman ran but failed; `detail` holds its first error line.
     Failed,
+    /// The process could not start with the required filesystem protection.
+    Unprotected,
     /// pacman did not answer within `DEFAULT_TIMEOUT`.
     TimedOut,
 }
@@ -52,8 +54,8 @@ const EXPLAIN_QUERY_FAILED: &str = "The list of orphan packages comes from the l
 database. pacman, or the library that reads the database, reported an error, so the check cannot \
 say whether orphans exist. The detail line shows the reason; a damaged or locked database under \
 /var/lib/pacman is a common cause.";
-const EXPLAIN_QUERY_TIMEOUT: &str = "The list of orphan packages comes from asking pacman, and \
-pacman did not answer in time, so the check cannot say whether orphans exist. A package manager \
+const EXPLAIN_QUERY_TIMEOUT: &str = "The orphan check reads the local pacman database, but the \
+query did not answer in time. A package manager \
 that is stuck, a database on a slow or unresponsive disk, or another package operation holding \
 the system can all cause this.";
 
@@ -69,6 +71,18 @@ pub fn emit(results: &mut Vec<CheckResult>, q: &Query) {
             ),
             "",
             EXPLAIN_QUERY_TIMEOUT,
+        ));
+        return;
+    }
+    if q.status == QueryStatus::Unprotected {
+        results.push(CheckResult::problem(
+            "orphan-packages",
+            GROUP,
+            CheckStatus::Warn,
+            "Could not query orphan packages: read-only sandbox unavailable",
+            "",
+            "Orphan checks need Bubblewrap and Linux namespace support to protect the package database. \
+The query did not start without that protection.",
         ));
         return;
     }
@@ -127,6 +141,9 @@ fn classify(exit: Exit, stdout: &str, stderr: &str) -> Query {
             detail: String::new(),
         };
     }
+    if let Some(reason) = exit.incomplete_output() {
+        return issue(QueryStatus::Failed, reason);
+    }
     let clean_none = exit == Exit::Code(1) && stdout.trim().is_empty() && stderr.trim().is_empty();
     if exit != Exit::Code(0) && !clean_none {
         // Prefer pacman's "error: ..." line over any preceding warnings.
@@ -159,29 +176,170 @@ fn classify(exit: Exit, stdout: &str, stderr: &str) -> Query {
     }
 }
 
-fn query_pacman() -> Query {
-    if !is_executable_in_path("pacman") {
-        return Query {
-            status: QueryStatus::Unavailable,
-            count: 0,
-            detail: String::new(),
-        };
+const SANDBOX: &str = "/usr/bin/bwrap";
+const WORKER: &str = "--internal-orphan-query";
+const PACMAN_READY: &str = "osdoctor: querying packages\n";
+#[cfg(feature = "libalpm")]
+const NATIVE_READY: &str = "osdoctor: native package result\n";
+
+fn issue(status: QueryStatus, detail: &str) -> Query {
+    Query {
+        status,
+        count: 0,
+        detail: detail.to_owned(),
     }
-    let c = run_capture("pacman", &["-Qdtq"]);
-    classify(c.exit, &c.stdout, &c.stderr)
 }
 
-/// Enumerate orphans, preferring libalpm when compiled in. An Ok result is
-/// authoritative; only a hard error (Unavailable) falls back to pacman.
-fn query_orphans() -> Query {
+/// The private runner is reachable only from the binary, not the public CLI parser.
+/// Its mount check also prevents invoking it directly on a writable system.
+#[doc(hidden)]
+pub fn orphan_query_worker(args: &[std::ffi::OsString]) -> Option<i32> {
+    if args.len() != 1 || args[0] != WORKER {
+        return None;
+    }
+    if !protected_view() || !only_standard_descriptors_inherited() {
+        return Some(1);
+    }
     #[cfg(feature = "libalpm")]
     {
-        let q = super::packages_alpm::query();
-        if q.status != QueryStatus::Unavailable {
-            return q;
+        let result = super::packages_alpm::query();
+        if result.status == QueryStatus::Ok {
+            crate::output::write_stderr(NATIVE_READY);
+            let output = format!("{}\n{}", result.count, result.detail);
+            return Some(i32::from(crate::output::write_stdout(&output).is_err()));
         }
     }
-    query_pacman()
+    crate::output::write_stderr(PACMAN_READY);
+    let error = Command::new("pacman").arg("-Qdtq").exec();
+    crate::output::write_stderr(&format!("Could not start pacman: {error}\n"));
+    Some(1)
+}
+
+fn protected_view() -> bool {
+    let mut fs = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // SAFETY: this is a C string and statfs initializes fs on success.
+    if unsafe { libc::statfs(c"/proc/self/mountinfo".as_ptr(), fs.as_mut_ptr()) } != 0 {
+        return false;
+    }
+    // SAFETY: the successful statfs call initialized the structure.
+    if unsafe { fs.assume_init() }.f_type != libc::PROC_SUPER_MAGIC {
+        return false;
+    }
+    crate::util::fs::read_file("/proc/self/mountinfo", 1024 * 1024)
+        .as_deref()
+        .is_some_and(all_mounts_read_only)
+}
+
+fn only_standard_descriptors_inherited() -> bool {
+    let Ok(mut entries) = std::fs::read_dir("/proc/self/fd") else {
+        return false;
+    };
+    entries.all(|entry| {
+        let Ok(entry) = entry else { return false };
+        let Ok(fd) = entry.file_name().to_string_lossy().parse::<libc::c_int>() else {
+            return false;
+        };
+        if fd <= 2 {
+            return true;
+        }
+        // SAFETY: F_GETFD only inspects the open descriptor, including the procfs directory.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        flags >= 0 && flags & libc::FD_CLOEXEC != 0
+    })
+}
+
+fn all_mounts_read_only(mountinfo: &str) -> bool {
+    let mut root = false;
+    for line in mountinfo.lines() {
+        let mut fields = line.split_ascii_whitespace();
+        let Some(mountpoint) = fields.nth(4) else {
+            return false;
+        };
+        let Some(flags) = fields.next() else {
+            return false;
+        };
+        if !flags.split(',').any(|flag| flag == "ro") {
+            return false;
+        }
+        root |= mountpoint == "/";
+    }
+    root
+}
+
+fn classify_worker(c: Captured) -> Query {
+    if c.exit == Exit::TimedOut || c.exit.incomplete_output().is_some() {
+        return classify(c.exit, &c.stdout, &c.stderr);
+    }
+    #[cfg(feature = "libalpm")]
+    if c.exit == Exit::Code(0) && c.stderr == NATIVE_READY {
+        if let Some((count, detail)) = c.stdout.split_once('\n') {
+            if let Ok(count) = count.parse::<i32>() {
+                return Query {
+                    status: QueryStatus::Ok,
+                    count,
+                    detail: detail.to_owned(),
+                };
+            }
+        }
+        return issue(
+            QueryStatus::Failed,
+            "Could not read the native package result",
+        );
+    }
+    if let Some(stderr) = c.stderr.strip_prefix(PACMAN_READY) {
+        return classify(c.exit, &c.stdout, stderr);
+    }
+    issue(QueryStatus::Unprotected, "")
+}
+
+fn query_orphans() -> Query {
+    if !cfg!(feature = "libalpm") && !is_executable_in_path("pacman") {
+        return issue(QueryStatus::Unavailable, "");
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return issue(QueryStatus::Unprotected, "");
+    };
+    // Recursive read-only bind mounts cover both the standard DB location and
+    // any location pacman chooses from its own configuration.
+    let mut command = Command::new(SANDBOX);
+    command
+        .args([
+            "--unshare-all",
+            "--unshare-user",
+            "--disable-userns",
+            "--die-with-parent",
+            "--cap-drop",
+            "ALL",
+            "--ro-bind",
+            "/",
+            "/",
+            "--proc",
+            "/proc",
+            "--remount-ro",
+            "/proc",
+            "--",
+        ])
+        .arg(exe)
+        .arg(WORKER);
+    // SAFETY: the pre-exec hook makes one raw syscall and returns its errno.
+    // CLOEXEC preserves Command's setup/error descriptors until exec, but
+    // Bubblewrap cannot inherit a handle into the original writable mount.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::syscall(
+                libc::SYS_close_range,
+                3u32,
+                u32::MAX,
+                libc::CLOSE_RANGE_CLOEXEC,
+            ) == 0
+            {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
+    }
+    classify_worker(capture(&mut command, DEFAULT_TIMEOUT))
 }
 
 pub fn run(results: &mut Vec<CheckResult>, cfg: &Config) {
@@ -503,6 +661,17 @@ mod tests {
             std::fs::write(path, "").unwrap();
         }
         root
+    }
+
+    #[test]
+    fn package_worker_requires_a_read_only_root_and_database_view() {
+        // These are Linux mountinfo records from a disposable package-query namespace.
+        let protected = "188 177 0:44 / / ro,nosuid,nodev - tmpfs tmpfs rw\n\
+                         190 188 0:36 /db /var/lib/pacman ro,nosuid,nodev - btrfs /dev/root rw\n";
+        assert!(all_mounts_read_only(protected));
+        let writable_database = protected.replace("/var/lib/pacman ro,", "/var/lib/pacman rw,");
+        assert!(!all_mounts_read_only(&writable_database));
+        assert!(!all_mounts_read_only(protected.lines().nth(1).unwrap()));
     }
 
     #[test]

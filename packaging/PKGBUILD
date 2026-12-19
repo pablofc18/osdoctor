@@ -6,7 +6,7 @@ pkgdesc="Linux desktop health checks for Arch/Hyprland systems"
 arch=('x86_64' 'aarch64')
 url="https://github.com/pablofc18/osdoctor"
 license=('MIT')
-depends=('glibc' 'gcc-libs' 'systemd-libs' 'pacman')
+depends=('glibc' 'gcc-libs' 'systemd-libs' 'pacman' 'bubblewrap')
 makedepends=('cargo')
 optdepends=('hyprland: Hyprland desktop/session checks'
             'waybar: Waybar configuration checks')

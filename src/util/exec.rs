@@ -1,39 +1,38 @@
-//! Subprocess capture. Uses Command directly instead of
-//! popen+a shell, so no argument is ever shell-interpreted.
-//!
-//! Every run is bounded: a diagnostic tool must report a hung systemctl or
-//! pacman, not hang with it. The child runs in its own process group, so on
-//! timeout the whole group (any grandchildren included) is killed with
-//! SIGKILL and the child is reaped before returning.
+//! Deadline-bound subprocess capture without a shell or detached pipe readers.
 
-use std::io::Read;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::io::{self, Read};
+use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// How long `run_capture` lets a subprocess run before killing it.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+/// Combined raw bytes, before decoding either stream.
+pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-/// How often the child is polled for exit while waiting.
-const POLL_INTERVAL: Duration = Duration::from_millis(10);
-
-/// How a subprocess run ended.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Exit {
-    /// The process exited with this status code.
     Code(i32),
-    /// The process was killed by a signal it did not get from us.
     Signaled,
-    /// The process could not be started (not found, not executable, ...).
     SpawnFailed,
-    /// The process did not finish within the time limit and was killed.
     TimedOut,
+    OutputLimit,
+    CaptureFailed,
 }
 
-/// What a finished subprocess printed and how it exited. Output is empty
-/// unless the process exited on its own (`Code` or `Signaled`).
+impl Exit {
+    pub(crate) fn incomplete_output(self) -> Option<&'static str> {
+        match self {
+            Self::OutputLimit => Some("output exceeded 1 MiB"),
+            Self::CaptureFailed => Some("output could not be read"),
+            _ => None,
+        }
+    }
+}
+
+/// Output is empty unless the process finished and both streams reached EOF.
 pub struct Captured {
     pub stdout: String,
     pub stderr: String,
@@ -50,95 +49,125 @@ impl Captured {
     }
 }
 
-/// Run `program` with `args`, capturing stdout and stderr, for at most
-/// [`DEFAULT_TIMEOUT`]. stdin is /dev/null.
 pub fn run_capture(program: &str, args: &[&str]) -> Captured {
     run_capture_timeout(program, args, DEFAULT_TIMEOUT)
 }
 
-/// [`run_capture`] with an explicit time limit, which covers both the process
-/// running and its output being read.
 pub fn run_capture_timeout(program: &str, args: &[&str], timeout: Duration) -> Captured {
+    capture(Command::new(program).args(args), timeout)
+}
+
+pub(crate) fn capture(command: &mut Command, timeout: Duration) -> Captured {
     let deadline = Instant::now() + timeout;
-    let mut child = match Command::new(program)
-        .args(args)
+    let Ok(mut child) = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)
         .spawn()
-    {
-        Ok(c) => c,
-        Err(_) => return Captured::empty(Exit::SpawnFailed),
+    else {
+        return Captured::empty(Exit::SpawnFailed);
     };
-
-    // One reader thread per pipe, so a child that fills one pipe's buffer
-    // while we wait on it cannot deadlock. The threads are never joined: on a
-    // timeout, a process that escaped the group may still hold a pipe open,
-    // and a detached thread blocked on it must not block us.
-    let (out_tx, out_rx) = mpsc::channel();
-    let (err_tx, err_rx) = mpsc::channel();
-    spawn_reader(child.stdout.take(), out_tx);
-    spawn_reader(child.stderr.take(), err_tx);
-
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => thread::sleep(POLL_INTERVAL),
-            // Past the deadline, or try_wait itself failed: never wait blind.
-            _ => return kill_and_reap(&mut child),
-        }
-    };
-    let exit = match status.code() {
-        Some(c) => Exit::Code(c),
-        None => {
-            debug_assert!(status.signal().is_some());
-            Exit::Signaled
-        }
-    };
-
-    // The child has exited, but a grandchild may still hold the pipes open.
-    let remaining = |now: Instant| deadline.saturating_duration_since(now);
-    let Ok(stdout) = out_rx.recv_timeout(remaining(Instant::now())) else {
-        return kill_group(&child, Exit::TimedOut);
-    };
-    let Ok(stderr) = err_rx.recv_timeout(remaining(Instant::now())) else {
-        return kill_group(&child, Exit::TimedOut);
-    };
-    Captured {
-        stdout: String::from_utf8_lossy(&stdout).into_owned(),
-        stderr: String::from_utf8_lossy(&stderr).into_owned(),
-        exit,
+    match collect(&mut child, deadline) {
+        Ok(result) => result,
+        Err(exit) => stop(child, exit),
     }
 }
 
-fn spawn_reader<R: Read + Send + 'static>(pipe: Option<R>, tx: mpsc::Sender<Vec<u8>>) {
-    thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(mut p) = pipe {
-            let _ = p.read_to_end(&mut buf);
+fn collect(child: &mut Child, deadline: Instant) -> Result<Captured, Exit> {
+    let mut stdout = child.stdout.take().ok_or(Exit::CaptureFailed)?;
+    let mut stderr = child.stderr.take().ok_or(Exit::CaptureFailed)?;
+    let mut polls = [
+        nonblocking(stdout.as_raw_fd())?,
+        nonblocking(stderr.as_raw_fd())?,
+    ];
+    let pipes: [&mut dyn Read; 2] = [&mut stdout, &mut stderr];
+    let mut captured = [Vec::new(), Vec::new()];
+    let mut total = 0;
+    let mut chunk = [0; 8192];
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(Exit::TimedOut);
         }
-        let _ = tx.send(buf);
+        let both_closed = polls.iter().all(|p| p.fd < 0);
+        let wait = if both_closed {
+            // Reap only after closing the pipes. Keeping the child unreaped
+            // reserves its process-group ID for cleanup while draining.
+            if let Some(status) = child.try_wait().map_err(|_| Exit::CaptureFailed)? {
+                let [out, err] = captured;
+                return Ok(Captured {
+                    stdout: decode(out),
+                    stderr: decode(err),
+                    exit: status.code().map_or(Exit::Signaled, Exit::Code),
+                });
+            }
+            remaining.min(EXIT_POLL_INTERVAL)
+        } else {
+            remaining
+        };
+        let millis = (wait.as_millis() + 1).min(i32::MAX as u128) as i32;
+        // SAFETY: polls contains two initialized pollfds and stays borrowed for the call.
+        if unsafe { libc::poll(polls.as_mut_ptr(), polls.len() as libc::nfds_t, millis) } < 0 {
+            if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(Exit::CaptureFailed);
+        }
+        for (i, p) in polls.iter_mut().enumerate() {
+            if p.revents == 0 {
+                continue;
+            }
+            match pipes[i].read(&mut chunk) {
+                Ok(0) => p.fd = -1,
+                Ok(n) => {
+                    total += n;
+                    if total > MAX_OUTPUT_BYTES {
+                        return Err(Exit::OutputLimit);
+                    }
+                    captured[i].extend_from_slice(&chunk[..n]);
+                }
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                    ) => {}
+                Err(_) => return Err(Exit::CaptureFailed),
+            }
+        }
+    }
+}
+
+fn nonblocking(fd: libc::c_int) -> Result<libc::pollfd, Exit> {
+    // SAFETY: fd is borrowed from an open pipe owned by this invocation.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+    // SAFETY: the same fd remains open, and the argument is a set of status flags.
+    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+        return Err(Exit::CaptureFailed);
+    }
+    Ok(libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    })
+}
+
+fn decode(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+fn stop(mut child: Child, exit: Exit) -> Captured {
+    if let Ok(pgid @ 2..) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: this invocation created the group; its unreaped leader still owns the ID.
+        unsafe { libc::kill(-pgid, libc::SIGKILL) };
+    }
+    // A task stuck in an uninterruptible kernel operation may not react to SIGKILL yet.
+    let (done, wait) = std::sync::mpsc::channel();
+    let _ = thread::Builder::new().spawn(move || {
+        let _ = child.wait();
+        let _ = done.send(());
     });
-}
-
-/// SIGKILL the child's whole process group, then reap the child.
-fn kill_and_reap(child: &mut Child) -> Captured {
-    let result = kill_group(child, Exit::TimedOut);
-    let _ = child.wait();
-    result
-}
-
-/// SIGKILL the process group led by `child` (its pid is the group id, from
-/// `process_group(0)`). Does not reap.
-fn kill_group(child: &Child, exit: Exit) -> Captured {
-    if let Ok(pgid) = libc::pid_t::try_from(child.id()) {
-        // SAFETY: plain kill(2) on a process group we created; the negative
-        // pid targets the group, never pid 0 or -1 since pgid > 1.
-        unsafe {
-            libc::kill(-pgid, libc::SIGKILL);
-        }
-    }
+    let _ = wait.recv_timeout(Duration::from_millis(50));
     Captured::empty(exit)
 }
 
@@ -243,6 +272,38 @@ mod tests {
             !alive(pid)
         });
         assert!(gone, "grandchild {pid} survived the timeout");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn capture_limits_combined_output_without_returning_partial_records() {
+        // The hardening request caps both pipes together, not each one separately.
+        let dir = crate::unique_dir("capture_cap");
+        let log = dir.join("configerrors");
+        let contents = "hyprland.conf: invalid monitor setting\n".repeat(30_000);
+        std::fs::write(&log, contents).unwrap();
+        let run = |stdout: &str, stderr: &str| {
+            run_capture_timeout(
+                "sh",
+                &[
+                    "-c",
+                    "head -c \"$1\" \"$3\"; head -c \"$2\" \"$3\" >&2",
+                    "sh",
+                    stdout,
+                    stderr,
+                    log.to_str().unwrap(),
+                ],
+                SHORT * 25,
+            )
+        };
+        let exact = run("900000", "148576");
+        assert_eq!(exact.exit, Exit::Code(0));
+        assert_eq!((exact.stdout.len(), exact.stderr.len()), (900000, 148576));
+        for (out, err) in [("900000", "148577"), ("0", "1048577"), ("1048577", "0")] {
+            let too_much = run(out, err);
+            assert_eq!(too_much.exit, Exit::OutputLimit, "{out}, {err}");
+            assert!(too_much.stdout.is_empty() && too_much.stderr.is_empty());
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

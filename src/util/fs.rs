@@ -3,6 +3,80 @@
 //! `access`/`glob` go through libc, which std does not expose.
 
 use std::ffi::{CStr, CString};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::OpenOptionsExt;
+use std::sync::{mpsc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+pub(crate) const FILE_TIMEOUT: Duration = Duration::from_secs(5);
+const FILE_READERS: usize = 4;
+static READERS: ReadSlots = ReadSlots::new(FILE_READERS);
+
+struct ReadSlots {
+    available: Mutex<usize>,
+    ready: Condvar,
+}
+
+impl ReadSlots {
+    const fn new(slots: usize) -> Self {
+        Self {
+            available: Mutex::new(slots),
+            ready: Condvar::new(),
+        }
+    }
+
+    fn take(&self, deadline: Instant) -> io::Result<ReadSlot<'_>> {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let (mut available, _) = self
+            .ready
+            .wait_timeout_while(self.available.lock().unwrap(), remaining, |n| *n == 0)
+            .unwrap();
+        if *available == 0 || Instant::now() >= deadline {
+            return Err(read_timeout());
+        }
+        *available -= 1;
+        Ok(ReadSlot(self))
+    }
+}
+
+struct ReadSlot<'a>(&'a ReadSlots);
+
+impl Drop for ReadSlot<'_> {
+    fn drop(&mut self) {
+        *self.0.available.lock().unwrap() += 1;
+        self.0.ready.notify_one();
+    }
+}
+
+fn read_timeout() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        "file did not respond within the read deadline",
+    )
+}
+
+fn within_read_budget<T: Send + 'static>(
+    slots: &'static ReadSlots,
+    timeout: Duration,
+    read: impl FnOnce(Instant) -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    let deadline = Instant::now() + timeout;
+    let slot = slots.take(deadline)?;
+    let (send, receive) = mpsc::sync_channel(1);
+    // O_NONBLOCK does not bound ordinary filesystem I/O. A blocked worker
+    // keeps its slot until the kernel returns, so timeouts cannot pile up workers.
+    std::thread::Builder::new().spawn(move || {
+        let result = read(deadline);
+        drop(slot);
+        let _ = send.send(result);
+    })?;
+    match receive.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+        Ok(result) => result,
+        Err(mpsc::RecvTimeoutError::Timeout) => Err(read_timeout()),
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(io::Error::other("file reader stopped")),
+    }
+}
 
 fn access(path: &str, mode: i32) -> bool {
     match CString::new(path) {
@@ -105,38 +179,81 @@ pub fn expand_home_path(path: &str) -> String {
     }
 }
 
-/// Read up to `max_bytes` of `path` as a UTF-8 (lossy) string, or None on error.
+/// Read a complete file of at most `max_bytes`. No partial content is returned.
 pub fn read_file(path: &str, max_bytes: usize) -> Option<String> {
-    use std::io::Read;
-    let f = std::fs::File::open(path).ok()?;
-    // Pre-size from the file length (clamped to the cap) to avoid the growth
-    // reallocs of an empty Vec.
-    let cap = f
-        .metadata()
-        .map(|m| (m.len() as usize).min(max_bytes))
-        .unwrap_or(0);
-    let mut buf = Vec::with_capacity(cap);
-    f.take(max_bytes as u64).read_to_end(&mut buf).ok()?;
-    // Move the bytes into the String when they are valid UTF-8 (the common
-    // case, zero-copy); fall back to the lossy conversion only when they aren't.
-    Some(
-        String::from_utf8(buf)
-            .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
-    )
+    read_file_bytes(path, max_bytes).ok().map(decode)
 }
 
-/// Read the last `max_bytes` of `path` (all of it when smaller) as a UTF-8
-/// (lossy) string, or None on error. The first line is cut when the file is
-/// larger than `max_bytes`.
+pub(crate) fn read_file_bytes(path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
+    read_bounded(path, max_bytes, false)
+}
+
+/// Read the last `max_bytes` of a regular file. The first line can be partial.
 pub fn read_tail(path: &str, max_bytes: u64) -> Option<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut f = std::fs::File::open(path).ok()?;
-    let len = f.metadata().ok()?.len();
-    f.seek(SeekFrom::Start(len.saturating_sub(max_bytes)))
-        .ok()?;
-    let mut buf = Vec::new();
-    f.take(max_bytes).read_to_end(&mut buf).ok()?;
-    Some(String::from_utf8_lossy(&buf).into_owned())
+    read_bounded(path, usize::try_from(max_bytes).ok()?, true)
+        .ok()
+        .map(decode)
+}
+
+fn decode(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+fn read_bounded(path: &str, limit: usize, tail: bool) -> io::Result<Vec<u8>> {
+    let path = path.to_owned();
+    within_read_budget(&READERS, FILE_TIMEOUT, move |deadline| {
+        // O_PATH inspects the target without opening a device or waiting on a pipe.
+        // Reopening through procfs reads the same inode even if the path changes.
+        let entry = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH)
+            .open(path)?;
+        let meta = entry.metadata()?;
+        if !meta.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "not a regular file",
+            ));
+        }
+        let mut file = std::fs::File::open(format!("/proc/self/fd/{}", entry.as_raw_fd()))
+            .map_err(|e| {
+                if e.kind() == io::ErrorKind::NotFound {
+                    io::Error::other("could not reopen the file through procfs")
+                } else {
+                    e
+                }
+            })?;
+        let cap = if tail {
+            file.seek(SeekFrom::Start(meta.len().saturating_sub(limit as u64)))?;
+            limit
+        } else {
+            limit.saturating_add(1)
+        };
+        let mut bytes = Vec::new();
+        let mut chunk = [0; 8192];
+        while bytes.len() < cap {
+            if Instant::now() >= deadline {
+                return Err(read_timeout());
+            }
+            let len = (cap - bytes.len()).min(chunk.len());
+            match file.read(&mut chunk[..len]) {
+                Ok(0) => break,
+                Ok(n) => bytes.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        if bytes.len() > limit {
+            return Err(io::Error::new(
+                io::ErrorKind::FileTooLarge,
+                "file exceeds its byte limit",
+            ));
+        }
+        if Instant::now() >= deadline {
+            return Err(read_timeout());
+        }
+        Ok(bytes)
+    })
 }
 
 /// Expand a POSIX glob pattern via libc::glob (the matcher Hyprland's own
@@ -260,6 +377,37 @@ mod tests {
         let content = read_file(fp, 1024).unwrap();
         assert_eq!(content, "hello from osdoctor\n");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn whole_file_read_rejects_an_incomplete_record() {
+        // The hardening request does not let a byte-limited prefix stand for a config.
+        let dir = unique_dir("limited_config");
+        let file = dir.join("config.toml");
+        std::fs::write(&file, "[checks]\n").unwrap();
+        let path = file.to_str().unwrap();
+        assert_eq!(read_file(path, 9).as_deref(), Some("[checks]\n"));
+        assert_eq!(
+            read_file_bytes(path, 8).unwrap_err().kind(),
+            io::ErrorKind::FileTooLarge
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn timed_out_read_keeps_its_slot_until_the_operation_finishes() {
+        // A filesystem that has not answered must not delay the scan or multiply readers.
+        static ONE_READER: ReadSlots = ReadSlots::new(1);
+        let (unblock, blocked) = mpsc::channel::<()>();
+        let first = within_read_budget(&ONE_READER, Duration::from_millis(100), move |_| {
+            blocked.recv().unwrap();
+            Ok(())
+        });
+        assert_eq!(first.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        let second = within_read_budget(&ONE_READER, Duration::from_millis(20), |_| Ok(()));
+        assert_eq!(second.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        unblock.send(()).unwrap();
+        assert!(within_read_budget(&ONE_READER, Duration::from_secs(2), |_| Ok(())).is_ok());
     }
 
     #[test]
