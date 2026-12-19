@@ -23,6 +23,10 @@ Run every check group (System, Services, Packages, Desktop).
 .B system
 Run only the system checks (kernel, kernel modules, root and /boot disk
 space, /tmp, memory, crashes in the last 24 hours, clock synchronization).
+The memory check warns when MemAvailable in /proc/meminfo is missing or
+invalid rather than reporting zero available memory. This warning can make the
+exit status 1, or 2 with
+.BR \-\-strict .
 .TP
 .B services
 Run only the service checks (failed system and user units, the PipeWire

@@ -95,7 +95,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | System   | `root-disk-space`         | Free space on `/` (WARN < 10 GB, FAIL < 2 GB)                         |
 | System   | `boot-disk-space`         | Free space on `/boot` (WARN < 300 MB, FAIL < 100 MB; SKIP when `/boot` is missing or on the root filesystem) |
 | System   | `tmp-writable`            | `/tmp` is writable                                                   |
-| System   | `memory-info`             | `/proc/meminfo` (WARN when < 10% available)                          |
+| System   | `memory-info`             | `/proc/meminfo` (WARN when < 10% available or `MemAvailable` is missing or invalid) |
 | System   | `recent-coredumps`        | Crashes in the last 24 hours visible to your user, via `coredumpctl` (WARN lists the programs; SKIP without `coredumpctl`) |
 | System   | `time-sync`               | The kernel reports the system clock synchronized by NTP, via `adjtimex(2)`, the same reading `timedatectl` shows; when it is not, WARN says whether `systemd-timesyncd`, `chronyd`, `ntpd` or `openntpd` is running, via `systemctl show` |
 | Services | `failed-system-services`  | Failed system units, via sd-bus or `systemctl --failed`              |
@@ -284,6 +284,10 @@ Rules:
 | `1`  | One or more warnings, no failures                              |
 | `2`  | One or more failures (or any warning under `--strict`)         |
 | `3`  | Invalid usage or an internal/tooling error                     |
+
+A missing or invalid `MemAvailable` produces a warning instead of reporting zero
+available memory. This can make a scan exit with `1`, or `2` with `--strict`,
+when no more severe result is present.
 
 Example use in a script:
 
