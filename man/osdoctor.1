@@ -211,6 +211,11 @@ Invalid usage, no checks run, or an internal/tooling error. If a group command
 or full scan runs no checks, an explanation goes to standard error and nothing
 is written to standard output. A check that runs and reports SKIP still counts
 as a result.
+.PP
+Unexpected systemctl or hyprctl query failures in the failed-unit, audio,
+portal, and Hyprland config checks report WARN with bounded, sanitized
+diagnostics. Missing tools and confirmed unavailable sessions remain SKIP.
+With no failures, warnings cause exit 1, or exit 2 with \fB\-\-strict\fR.
 .SH ENVIRONMENT
 .TP
 .B XDG_SESSION_TYPE

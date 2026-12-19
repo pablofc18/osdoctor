@@ -219,6 +219,20 @@ pub(crate) fn check_portal(results: &mut Vec<CheckResult>) {
             ],
         )
     });
+    if let Some(c) = c.as_ref() {
+        if let Some(result) = super::super::unexpected_query_failure(
+            ID,
+            GROUP,
+            "Could not check portals",
+            "systemctl",
+            c.exit,
+            &c.stdout,
+            &c.stderr,
+        ) {
+            results.push(result);
+            return;
+        }
+    }
     results.push(portal_result(
         graphical,
         hyprland,

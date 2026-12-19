@@ -152,7 +152,19 @@ fn check_hyprland_config_errors(results: &mut Vec<CheckResult>) {
         return;
     }
     let c = run_capture("hyprctl", &["configerrors"]);
-    results.push(classify_config_errors(c.exit, &c.stdout));
+    if let Some(result) = super::unexpected_query_failure(
+        CONFIG_ERRORS,
+        GROUP,
+        "Could not check Hyprland config",
+        "hyprctl",
+        c.exit,
+        &c.stdout,
+        &c.stderr,
+    ) {
+        results.push(result);
+    } else {
+        results.push(classify_config_errors(c.exit, &c.stdout));
+    }
 }
 
 /// Turn the outcome of `hyprctl configerrors` into a result. Hyprland prints
