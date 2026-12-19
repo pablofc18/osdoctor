@@ -43,6 +43,7 @@ extern "C" {
         dbpath: *const c_char,
         err: *mut c_int,
     ) -> *mut AlpmHandle;
+    fn alpm_errno(handle: *mut AlpmHandle) -> c_int;
     fn alpm_release(handle: *mut AlpmHandle) -> c_int;
     fn alpm_get_localdb(handle: *mut AlpmHandle) -> *mut AlpmDb;
     fn alpm_db_get_pkgcache(db: *mut AlpmDb) -> *mut AlpmList;
@@ -106,10 +107,12 @@ pub fn query() -> Query {
             return unavailable();
         }
 
-        // An empty local DB (null cache) is unusual but valid: zero orphans.
         let mut detail = Detail::new(DETAIL_CAP);
         let mut count = 0;
         let mut node = alpm_db_get_pkgcache(db);
+        if node.is_null() && alpm_errno(handle.0) != 0 {
+            return unavailable();
+        }
         while !node.is_null() {
             let pkg = (*node).data as *mut AlpmPkg;
             node = alpm_list_next(node);

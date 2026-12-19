@@ -158,6 +158,15 @@ fn check_hyprland_config_errors(results: &mut Vec<CheckResult>) {
 /// Turn the outcome of `hyprctl configerrors` into a result. Hyprland prints
 /// one error per line, and only blank lines when the config is clean.
 fn classify_config_errors(exit: Exit, stdout: &str) -> CheckResult {
+    if let Some(reason) = exit.incomplete_output() {
+        return super::incomplete_tool_result(
+            CONFIG_ERRORS,
+            GROUP,
+            "Could not check Hyprland config",
+            "hyprctl",
+            reason,
+        );
+    }
     match exit {
         Exit::Code(0) => {}
         Exit::TimedOut => {

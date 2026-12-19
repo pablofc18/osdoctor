@@ -124,6 +124,15 @@ fn portal_result(
     let Some((exit, stdout)) = systemctl else {
         return skip("systemctl not available");
     };
+    if let Some(reason) = exit.incomplete_output() {
+        return super::super::incomplete_tool_result(
+            ID,
+            GROUP,
+            "Could not check portals",
+            "systemctl",
+            reason,
+        );
+    }
     match exit {
         Exit::Code(0) => {}
         Exit::TimedOut => {

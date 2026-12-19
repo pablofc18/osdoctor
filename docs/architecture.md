@@ -18,8 +18,8 @@ The library exists so the integration tests under [`tests/`](../tests/) can call
 | [`checks/packages.rs`](../src/checks/packages.rs) | pacman lock, log, orphans, `.pacnew`/`.pacsave`, days since the last full upgrade from the end of `pacman.log`; `packages_alpm.rs` is the optional libalpm backend |
 | [`checks/desktop/`](../src/checks/desktop/) | `mod.rs`: Wayland, Hyprland socket and `hyprctl configerrors`; `hypr.rs`: exec binds through `source =` includes; `waybar.rs`: scripts in Waybar command fields; `portal.rs`: the portal units through `systemctl --user show`, never the portals themselves |
 | [`output/`](../src/output/) | `text.rs` and `json.rs` renderers, and the only functions that write to stdout and stderr |
-| [`util/exec.rs`](../src/util/exec.rs) | the one way to run a subprocess: no shell, stdin `/dev/null`, timeout, process-group kill |
-| [`util/fs.rs`](../src/util/fs.rs) | access predicates, PATH lookup, `~` and XDG resolution, bounded file reads, glob |
+| [`util/exec.rs`](../src/util/exec.rs) | the one way to run a subprocess: no shell, stdin `/dev/null`, capture limit, deadline, process-group kill |
+| [`util/fs.rs`](../src/util/fs.rs) | access predicates, PATH lookup, `~` and XDG resolution, deadline- and byte-bounded file reads, glob |
 | [`util/shell.rs`](../src/util/shell.rs) | static inspection of `sh -c` strings: which program a command line would launch |
 | [`util/strings.rs`](../src/util/strings.rs) | JSON escaping, the control-character filter `printable`, `$VAR` expansion, the bounded `Detail` accumulator, capped unique lists |
 
@@ -40,8 +40,8 @@ The library exists so the integration tests under [`tests/`](../tests/) can call
 - **`CheckResult::new` is for OK and SKIP only; `CheckResult::problem` is for WARN and FAIL and requires a non-empty ASCII explanation.** Debug assertions enforce both.
 - **`id` and `group` are `&'static str`**: they are always literals.
 - **Only [`output/`](../src/output/) writes to stdout or stderr.** `write_stdout` treats a closed pipe as success (`osdoctor scan | head -1`) and never panics; a check never prints.
-- **Every subprocess goes through `util::exec::run_capture`** with a fixed argument list. Nothing is ever passed to a shell, and no user-controlled string becomes an argument.
-- **Everything read from the user's files is bounded**: Hyprland and Waybar config reads are capped at 1 MiB, include depth at 32, detail text at 1024 bytes, listed items at fixed caps. A huge or hostile config cannot blow up memory or the report.
+- **Tool responses go through `util::exec`** with fixed arguments, without a shell. The orphan worker executes the fixed pacman query inside the same read-only filesystem view used for libalpm.
+- **Diagnostic content reads are bounded.** Hyprland and Waybar config reads are capped at 1 MiB, include depth at 32, detail text at 1024 bytes, listed items at fixed caps. The file layer allows four concurrent reads; a timed-out kernel operation retains its slot until it exits. These are per-read limits, not a deadline for the full filesystem scan.
 
 ## Backend seams
 

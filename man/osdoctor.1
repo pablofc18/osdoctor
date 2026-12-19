@@ -183,6 +183,14 @@ Each check reports one of:
 (not applicable in this environment).
 A tool that cannot be found is SKIP; a tool that fails or does not answer
 within 5 seconds is WARN, such as pacman for the orphan-package check.
+Responses over 1 MiB across standard output and standard error are discarded
+and reported as WARN. Diagnostic file reads have byte limits and a five-second
+read deadline.
+.PP
+The orphan-package check uses a read-only filesystem view for both libalpm and
+pacman. It reports WARN without querying the database if
+.B /usr/bin/bwrap
+or the required Linux namespaces are unavailable.
 .SH "EXIT STATUS"
 .TP
 .B 0

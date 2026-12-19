@@ -11,7 +11,7 @@ use std::fmt;
 use toml::Spanned;
 
 /// The largest config file read; a real one is a few hundred bytes.
-const MAX_CONFIG_BYTES: u64 = 1024 * 1024;
+const MAX_CONFIG_BYTES: usize = 1024 * 1024;
 
 /// What to do with a check: skip it, or report its WARN/FAIL rows as WARN or FAIL.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,45 +222,20 @@ impl Config {
     /// UTF-8, a file that is not a regular file or is too large) is always an
     /// error, so a config is never silently ignored.
     fn read(path: &str, missing_ok: bool) -> Result<Config, ConfigError> {
-        use std::io::Read;
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::io::ErrorKind;
         let fail = |e: &dyn fmt::Display| ConfigError(format!("{}: {e}", display_path(path)));
-        let check_kind = |meta: &std::fs::Metadata| {
-            use std::os::unix::fs::FileTypeExt;
-            let t = meta.file_type();
-            // /dev/null is the documented way to force the defaults.
-            if t.is_file() || t.is_char_device() {
-                Ok(())
-            } else {
-                Err(fail(&"not a regular file"))
-            }
-        };
-
-        // Stat before opening: opening a FIFO for reading blocks until a
-        // writer appears, which would hang the run.
-        match std::fs::metadata(path) {
-            Ok(meta) => check_kind(&meta)?,
-            Err(e) if missing_ok && e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Config::default())
+        // The documented null config selects defaults without opening a device.
+        if path == "/dev/null" {
+            return Ok(Config::default());
+        }
+        let bytes = match crate::util::fs::read_file_bytes(path, MAX_CONFIG_BYTES) {
+            Ok(bytes) => bytes,
+            Err(e) if missing_ok && e.kind() == ErrorKind::NotFound => return Ok(Config::default()),
+            Err(e) if e.kind() == ErrorKind::FileTooLarge => {
+                return Err(fail(&"larger than 1 MiB"))
             }
             Err(e) => return Err(fail(&e)),
-        }
-        // O_NONBLOCK keeps a file swapped for a FIFO after the stat from
-        // blocking the open; the descriptor is checked again below.
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_NONBLOCK)
-            .open(path)
-            .map_err(|e| fail(&e))?;
-        check_kind(&file.metadata().map_err(|e| fail(&e))?)?;
-
-        let mut bytes = Vec::new();
-        file.take(MAX_CONFIG_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|e| fail(&e))?;
-        if bytes.len() as u64 > MAX_CONFIG_BYTES {
-            return Err(fail(&"larger than 1 MiB"));
-        }
+        };
         let text = String::from_utf8(bytes).map_err(|e| fail(&e))?;
         Self::parse(&text, path)
     }
@@ -607,9 +582,9 @@ mod tests {
         std::fs::write(&f, comment(1024 * 1024 + 1)).unwrap();
         let e = Config::load(Some(path)).unwrap_err().0;
         assert!(e.ends_with(": larger than 1 MiB"), "{e}");
-        // An endless character device is cut off, not read to the end.
+        // /dev/null is the only supported device path; others are rejected before opening.
         let e = Config::load(Some("/dev/zero")).unwrap_err().0;
-        assert!(e.ends_with(": larger than 1 MiB"), "{e}");
+        assert!(e.ends_with(": not a regular file"), "{e}");
         std::fs::remove_dir_all(&dir).ok();
     }
 

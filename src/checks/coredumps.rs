@@ -63,6 +63,15 @@ fn coredumps_result(coredumpctl: Option<(Exit, &str, &str)>) -> CheckResult {
             "",
         )
     };
+    if let Some(reason) = exit.incomplete_output() {
+        return super::incomplete_tool_result(
+            ID,
+            GROUP,
+            "Could not check recent crashes",
+            "coredumpctl",
+            reason,
+        );
+    }
     match exit {
         Exit::Code(0) => {}
         Exit::Code(1) if stdout.trim().is_empty() && stderr.contains(NONE_FOUND) => {

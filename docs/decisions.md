@@ -38,8 +38,11 @@ Each backend falls back to the CLI tool at runtime on a hard error ([`backends.m
 
 ## Subprocess timeouts
 
-Every subprocess runs for at most 5 seconds (`DEFAULT_TIMEOUT`), in its own process group, killed as a group with SIGKILL on timeout and always reaped.
-A check whose tool times out reports WARN ("did not respond"), not SKIP, because a hung system tool is itself a symptom.
+Subprocess capture uses one five-second deadline (`DEFAULT_TIMEOUT`) and a combined 1 MiB cap for the two output pipes. Capture errors, timeouts and excess output discard both streams and stop the process group. A check warns rather than treating an incomplete tool response as valid.
+
+## Read-only package queries
+
+Both orphan backends run in the same Bubblewrap worker. A read-only filesystem view protects the database without depending on the write behavior of a particular version of the package tools. If that view cannot be established, the query is not run.
 
 ## Checks of user services
 

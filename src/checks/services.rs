@@ -29,6 +29,7 @@ pub enum Scope {
 pub enum QueryStatus {
     Ok,
     NoSession,
+    IncompleteOutput(&'static str),
     Unavailable,
     /// The query did not answer within the subprocess time limit: systemctl was
     /// killed, or the sd-bus worker was abandoned.
@@ -84,6 +85,13 @@ why it failed."
                 explain,
             ));
         }
+        QueryStatus::IncompleteOutput(reason) => results.push(super::incomplete_tool_result(
+            id,
+            GROUP,
+            &format!("Could not check {noun} services"),
+            "systemctl",
+            reason,
+        )),
         QueryStatus::NoSession => {
             let msg = match scope {
                 Scope::User => "No systemd user session available",
@@ -144,6 +152,13 @@ fn classify(exit: Exit, out: &str) -> Query {
     if exit == Exit::TimedOut {
         return Query {
             status: QueryStatus::TimedOut,
+            count: 0,
+            detail: String::new(),
+        };
+    }
+    if let Some(reason) = exit.incomplete_output() {
+        return Query {
+            status: QueryStatus::IncompleteOutput(reason),
             count: 0,
             detail: String::new(),
         };
@@ -312,6 +327,15 @@ fn audio_result(systemctl: Option<(Exit, &str)>) -> CheckResult {
     let Some((exit, stdout)) = systemctl else {
         return skip("systemctl not available");
     };
+    if let Some(reason) = exit.incomplete_output() {
+        return super::incomplete_tool_result(
+            AUDIO_ID,
+            GROUP,
+            "Could not check audio services",
+            "systemctl",
+            reason,
+        );
+    }
     match exit {
         Exit::Code(0) => {}
         Exit::TimedOut => {

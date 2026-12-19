@@ -381,8 +381,82 @@ fn hung_systemctl_times_out_instead_of_hanging() {
     assert_eq!(out.status.code(), Some(1), "{s}");
 }
 
+#[cfg(not(feature = "libalpm"))]
+fn package_sandbox_supported() -> bool {
+    // SAFETY: this unused descriptor range probes flag support without changing an open fd.
+    if unsafe {
+        libc::syscall(
+            libc::SYS_close_range,
+            u32::MAX,
+            u32::MAX,
+            libc::CLOSE_RANGE_CLOEXEC,
+        )
+    } != 0
+    {
+        return false;
+    }
+    Command::new("/usr/bin/bwrap")
+        .args([
+            "--unshare-all",
+            "--unshare-user",
+            "--disable-userns",
+            "--die-with-parent",
+            "--cap-drop",
+            "ALL",
+            "--ro-bind",
+            "/",
+            "/",
+            "--proc",
+            "/proc",
+            "--remount-ro",
+            "/proc",
+            "--",
+            "/usr/bin/true",
+        ])
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+// The read-only package worker must not inherit any caller-owned writable files.
+#[cfg(not(feature = "libalpm"))]
+#[test]
+fn sandboxed_package_query_does_not_inherit_extra_descriptors() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = TempDir::new();
+    let fake = home.join("pacman");
+    std::fs::write(
+        &fake,
+        "#!/bin/sh\nif test -e /proc/self/fd/8; then exit 8; fi\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let protected = package_sandbox_supported();
+    let out = Command::new("/bin/sh")
+        .args([
+            "-c",
+            "exec 8>\"$HOME/disposable-log\"; exec \"$@\"",
+            "sh",
+            env!("CARGO_BIN_EXE_osdoctor"),
+        ])
+        .args(["packages", "--only", "orphan-packages", "--json"])
+        .env("HOME", &*home)
+        .env("XDG_CONFIG_HOME", &*home)
+        .env("PATH", &*home)
+        .output()
+        .unwrap();
+    let stdout = stdout_of(&out);
+    let (exit, message) = if protected {
+        (0, "No orphan packages")
+    } else {
+        (1, "read-only sandbox unavailable")
+    };
+    assert_eq!(out.status.code(), Some(exit), "{stdout}");
+    assert!(stdout.contains(message), "{stdout}");
+}
+
 /// A pacman that never answers is a WARN, not a skipped check and not an OK
-/// scan. The libalpm build reads the database itself and never runs pacman.
+/// scan. If sandbox setup is unavailable, the fail-closed warning takes precedence.
 #[cfg(not(feature = "libalpm"))]
 #[test]
 fn hung_pacman_is_a_warning_instead_of_a_skip() {
@@ -395,6 +469,7 @@ fn hung_pacman_is_a_warning_instead_of_a_skip() {
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
     let path = format!("{}:/usr/bin:/bin", bin_dir.display());
 
+    let protected = package_sandbox_supported();
     let (home, file) = config_home_with("");
     let start = Instant::now();
     let out = bin_in(&home)
@@ -406,10 +481,12 @@ fn hung_pacman_is_a_warning_instead_of_a_skip() {
     let elapsed = start.elapsed();
     let s = String::from_utf8_lossy(&out.stdout);
     assert!(elapsed < Duration::from_secs(10), "took {elapsed:?}");
-    assert!(
-        s.contains("Could not query orphan packages: pacman did not respond within 5s"),
-        "{s}"
-    );
+    let expected = if protected {
+        "Could not query orphan packages: pacman did not respond within 5s"
+    } else {
+        "Could not query orphan packages: read-only sandbox unavailable"
+    };
+    assert!(s.contains(expected), "{s}");
     assert!(s.contains("\"status\": \"warn\""), "{s}");
     assert_eq!(out.status.code(), Some(1), "{s}");
 }
@@ -419,18 +496,23 @@ fn hung_pacman_is_a_warning_instead_of_a_skip() {
 fn pacman_checks_skip_without_pacman() {
     let empty = TempDir::new();
     let (home, file) = config_home_with("");
+    // libalpm does not depend on a PATH entry, so select only checks that do.
+    let mut ids = vec![
+        "pacman-lock",
+        "pacman-log",
+        "pacnew-files",
+        "last-system-upgrade",
+    ];
+    if !cfg!(feature = "libalpm") {
+        ids.push("orphan-packages");
+    }
     let out = bin_in(&home)
         .env("PATH", &*empty)
-        .args(["packages", "--json", "--config"])
+        .args(["packages", "--json", "--only", &ids.join(","), "--config"])
         .arg(&file)
         .output()
         .unwrap();
     let s = String::from_utf8_lossy(&out.stdout);
-    // The libalpm build reads the database itself, so only it still answers.
-    let mut ids = vec!["pacman-lock", "pacman-log"];
-    if !cfg!(feature = "libalpm") {
-        ids.push("orphan-packages");
-    }
     for id in ids {
         let at = s
             .find(&format!("\"id\": \"{id}\""))
@@ -576,6 +658,37 @@ fn clean_hyprland_config_is_ok() {
     let s = String::from_utf8_lossy(&out.stdout);
     assert!(s.contains("No Hyprland config errors"), "{s}");
     assert_eq!(out.status.code(), Some(0), "{s}");
+}
+
+// The hardening request must not let oversized tool output become an OK or a parse result.
+#[test]
+fn oversized_hyprland_response_is_a_warning() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = TempDir::new();
+    let helper = home.join("hyprctl");
+    let errors = home.join("configerrors");
+    std::fs::write(
+        &errors,
+        "hyprland.conf: invalid monitor setting\n".repeat(30_000),
+    )
+    .unwrap();
+    std::fs::write(
+        &helper,
+        "#!/bin/sh\nexec /usr/bin/cat \"$HOME/configerrors\"\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = bin_in(&home)
+        .env("PATH", &*home)
+        .env("HYPRLAND_INSTANCE_SIGNATURE", "isolated")
+        .args(["desktop", "--only", "hyprland-config-errors", "--json"])
+        .output()
+        .unwrap();
+    let stdout = stdout_of(&out);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(stdout.contains("hyprctl output exceeded 1 MiB"), "{stdout}");
+    assert!(!stdout.contains("invalid monitor setting"), "{stdout}");
 }
 
 /// A frozen compositor must not hang the scan.

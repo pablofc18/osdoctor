@@ -12,7 +12,7 @@ pub mod system;
 pub mod timesync;
 
 use crate::config::Config;
-use crate::model::CheckResult;
+use crate::model::{CheckResult, CheckStatus};
 
 /// What `osdoctor checks` lists about a check.
 pub struct CheckInfo {
@@ -167,6 +167,23 @@ pub fn run_system(results: &mut Vec<CheckResult>, cfg: &Config) {
 
 pub fn run_services(results: &mut Vec<CheckResult>, cfg: &Config) {
     services::run(results, cfg);
+}
+
+fn incomplete_tool_result(
+    id: &'static str,
+    group: &'static str,
+    prefix: &str,
+    tool: &str,
+    reason: &str,
+) -> CheckResult {
+    CheckResult::problem(
+        id,
+        group,
+        CheckStatus::Warn,
+        format!("{prefix}: {tool} {reason}"),
+        "",
+        "The tool's response was incomplete and was discarded. This check could not determine the result.",
+    )
 }
 
 pub fn run_packages(results: &mut Vec<CheckResult>, cfg: &Config) {

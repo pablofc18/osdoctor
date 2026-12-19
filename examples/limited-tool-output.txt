@@ -1,0 +1,6 @@
+Desktop
+  ! Could not check Hyprland config: hyprctl output exceeded 1 MiB
+
+Summary
+  Status: WARN
+  Checks: 0 ok, 1 warning, 0 failures
