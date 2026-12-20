@@ -39,7 +39,8 @@ impl std::ops::Deref for TempDir {
 fn bin() -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_osdoctor"));
     cmd.env("HOME", "/nonexistent")
-        .env("XDG_CONFIG_HOME", "/nonexistent");
+        .env("XDG_CONFIG_HOME", "/nonexistent")
+        .env_remove("WAYBAR_CONFIG_DIR");
     cmd
 }
 
@@ -1252,4 +1253,250 @@ fn issue_57_unexpected_query_errors_are_warnings() {
         checks,
         "{text}"
     );
+}
+
+#[test]
+fn issue_59_waybar_unicode_escape_matches_literal_path() {
+    let home = TempDir::new();
+    let waybar = home.join("waybar");
+    std::fs::create_dir_all(waybar.join("scripts")).unwrap();
+    std::fs::write(waybar.join("scripts/present"), "#!/bin/sh\n").unwrap();
+    let run = |config: &str| {
+        std::fs::write(waybar.join("config.jsonc"), config).unwrap();
+        bin_in(&home)
+            .args(["desktop", "--only", "waybar-scripts", "--json"])
+            .output()
+            .unwrap()
+    };
+    let literal = run(r#"{"custom/a":{"exec":"scripts/present"}}"#);
+    let escaped = run(r#"{"custom/a":{"exec":"scripts/\u0070resent"}}"#);
+    assert_eq!(literal.status.code(), Some(0));
+    assert_eq!(escaped.status.code(), Some(0));
+    assert_eq!(literal.stdout, escaped.stdout);
+}
+
+#[test]
+fn issue_59_waybar_include_finds_missing_script_in_one_row() {
+    let home = TempDir::new();
+    let waybar = home.join("waybar");
+    std::fs::create_dir_all(&waybar).unwrap();
+    std::fs::write(
+        waybar.join("config.jsonc"),
+        r#"{"include":"included.jsonc"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        waybar.join("included.jsonc"),
+        r#"{"custom/a":{"exec":"scripts/missing"}}"#,
+    )
+    .unwrap();
+    let out = bin_in(&home)
+        .args(["desktop", "--only", "waybar-scripts", "--json"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert_eq!(stdout.matches("\"id\": \"waybar-scripts\"").count(), 1);
+    assert!(stdout.contains("scripts/missing"), "{stdout}");
+}
+
+#[test]
+fn issue_59_waybar_include_precedence_and_per_bar_scope() {
+    let home = TempDir::new();
+    let waybar = home.join("waybar");
+    std::fs::create_dir_all(waybar.join("scripts")).unwrap();
+    std::fs::write(waybar.join("scripts/present"), "#!/bin/sh\n").unwrap();
+    std::fs::write(
+        waybar.join("config.jsonc"),
+        r#"[
+      {"include":["first.jsonc","second.jsonc"],"custom/a":{"exec":"scripts/present"}},
+      {"include":"second.jsonc","custom/b":{"exec":"scripts/present"}}
+    ]"#,
+    )
+    .unwrap();
+    std::fs::write(waybar.join("first.jsonc"), r#"{"include":"nested.jsonc","custom/a":{"exec":"scripts/shadowed"},"custom/b":{"exec":"scripts/present"}}"#).unwrap();
+    std::fs::write(
+        waybar.join("nested.jsonc"),
+        r#"{"custom/b":{"exec":"scripts/nested-shadowed"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        waybar.join("second.jsonc"),
+        r#"{"custom/b":{"exec":"scripts/second-shadowed"},"custom/c":{"exec":"scripts/missing"}}"#,
+    )
+    .unwrap();
+    let out = bin_in(&home)
+        .args(["desktop", "--only", "waybar-scripts", "--json"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.contains("scripts/missing"), "{stdout}");
+    assert!(!stdout.contains("shadowed"), "{stdout}");
+    assert_eq!(stdout.matches("\"id\": \"waybar-scripts\"").count(), 1);
+}
+
+#[test]
+fn issue_59_waybar_cycle_warns_and_never_executes_scripts() {
+    let home = TempDir::new();
+    let waybar = home.join("waybar");
+    std::fs::create_dir_all(waybar.join("scripts")).unwrap();
+    let marker = home.join("executed");
+    std::fs::write(
+        waybar.join("scripts/present"),
+        format!("#!/bin/sh\ntouch {}\n", marker.display()),
+    )
+    .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(
+        waybar.join("scripts/present"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    std::fs::write(
+        waybar.join("config.jsonc"),
+        format!(
+            r#"{{"include":"included.jsonc","custom/a":{{"exec":"{}"}}}}"#,
+            waybar.join("scripts/present").display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        waybar.join("included.jsonc"),
+        r#"{"include":"config.jsonc"}"#,
+    )
+    .unwrap();
+    let out = bin_in(&home)
+        .args(["desktop", "--only", "waybar-scripts", "--json"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.contains("Could not fully inspect Waybar config"),
+        "{stdout}"
+    );
+    assert_eq!(stdout.matches("\"id\": \"waybar-scripts\"").count(), 1);
+    assert!(!marker.exists());
+}
+
+#[test]
+fn issue_59_waybar_surrogate_pair_matches_literal_path() {
+    let home = TempDir::new();
+    let waybar = home.join("waybar");
+    std::fs::create_dir_all(waybar.join("scripts")).unwrap();
+    std::fs::write(waybar.join("scripts/🔋"), "#!/bin/sh\n").unwrap();
+    std::fs::write(
+        waybar.join("config.jsonc"),
+        r#"{"custom/a":{"exec":"scripts/\ud83d\udd0b"}}"#,
+    )
+    .unwrap();
+    let out = bin_in(&home)
+        .args(["desktop", "--only", "waybar-scripts", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+}
+
+#[test]
+fn issue_59_waybar_include_depth_limit_warns() {
+    let home = TempDir::new();
+    let waybar = home.join("waybar");
+    std::fs::create_dir_all(&waybar).unwrap();
+    std::fs::write(waybar.join("config.jsonc"), r#"{"include":"0.jsonc"}"#).unwrap();
+    for i in 0..34 {
+        std::fs::write(
+            waybar.join(format!("{i}.jsonc")),
+            format!(r#"{{"include":"{}.jsonc"}}"#, i + 1),
+        )
+        .unwrap();
+    }
+    let out = bin_in(&home)
+        .args(["desktop", "--only", "waybar-scripts", "--json"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.contains("Could not fully inspect Waybar config"),
+        "{stdout}"
+    );
+    assert_eq!(stdout.matches("\"id\": \"waybar-scripts\"").count(), 1);
+}
+
+#[test]
+fn issue_59_waybar_rejects_shell_substitution_in_include() {
+    let home = TempDir::new();
+    let waybar = home.join("waybar");
+    std::fs::create_dir_all(&waybar).unwrap();
+    let marker = home.join("executed");
+    std::fs::write(
+        waybar.join("config.jsonc"),
+        format!(r#"{{"include":"$(touch {})"}}"#, marker.display()),
+    )
+    .unwrap();
+    let out = bin_in(&home)
+        .args(["desktop", "--only", "waybar-scripts", "--json"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.contains("Could not fully inspect Waybar config"),
+        "{stdout}"
+    );
+    assert!(!marker.exists());
+}
+
+#[test]
+fn issue_59_waybar_file_count_limit_warns() {
+    let home = TempDir::new();
+    let waybar = home.join("waybar");
+    std::fs::create_dir_all(&waybar).unwrap();
+    std::fs::write(waybar.join("shared.jsonc"), "{}").unwrap();
+    let includes = vec!["\"shared.jsonc\""; 64].join(",");
+    std::fs::write(
+        waybar.join("config.jsonc"),
+        format!("{{\"include\":[{includes}]}}"),
+    )
+    .unwrap();
+    let out = bin_in(&home)
+        .args(["desktop", "--only", "waybar-scripts", "--json"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(
+        stdout.contains("Could not fully inspect Waybar config"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn issue_59_waybar_missing_script_and_incomplete_scan_share_row() {
+    let home = TempDir::new();
+    let waybar = home.join("waybar");
+    std::fs::create_dir_all(&waybar).unwrap();
+    std::fs::write(
+        waybar.join("config.jsonc"),
+        format!(
+            r#"{{"include":"{}","custom/a":{{"exec":"scripts/missing"}}}}"#,
+            home.join("absent.jsonc").display()
+        ),
+    )
+    .unwrap();
+    let out = bin_in(&home)
+        .args(["desktop", "--only", "waybar-scripts", "--json"])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(out.status.code(), Some(2), "{stdout}");
+    assert!(stdout.contains("scripts/missing"), "{stdout}");
+    assert!(stdout.contains("scan incomplete"), "{stdout}");
+    assert_eq!(stdout.matches("\"id\": \"waybar-scripts\"").count(), 1);
 }

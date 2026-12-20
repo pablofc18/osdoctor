@@ -110,7 +110,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | Desktop  | `hyprland-socket`         | Hyprland IPC path is a Unix socket (does not test responsiveness; SKIP when not running Hyprland)          |
 | Desktop  | `hyprland-config-errors`  | `hyprctl configerrors` reports no errors (FAIL lists them; SKIP when Hyprland or `hyprctl` is not available) |
 | Desktop  | `hyprland-binds`          | The program of each `exec` bind resolves to an executable (one WARN row counts the commands not found and lists them in the detail; follows `source =` includes, expands `$variables`); SKIP when `hyprland.lua` exists, because Hyprland then ignores `hyprland.conf` and Lua is not run |
-| Desktop  | `waybar-scripts`          | Local scripts run by Waybar command fields (`exec`, `exec-*`, `on-*`) exist (one FAIL row counts the missing scripts and lists them in the detail) |
+| Desktop  | `waybar-scripts`          | Local scripts in Waybar command fields (`exec`, `exec-*`, `on-*`) exist; follows ordered includes and JSONC escapes without running commands (one FAIL row lists missing scripts; incomplete scans WARN) |
 | Desktop  | `xdg-portal`              | `xdg-desktop-portal`, and `xdg-desktop-portal-hyprland` under Hyprland, are installed and have not failed or been skipped, via `systemctl --user show`; a portal not started yet is fine, D-Bus starts it on demand; under Hyprland it also WARNs when no `*.portal` file in `/usr/share/xdg-desktop-portal/portals` lists `FileChooser`, since the Hyprland backend offers no file dialogs (`portals.conf` preferences are not modelled) (SKIP outside a graphical session, without a user session, or without the portal outside Hyprland) |
 
 ---

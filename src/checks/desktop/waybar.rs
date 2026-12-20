@@ -4,10 +4,13 @@
 //! would run. Programs that look like local scripts must exist; missing ones
 //! FAIL, since the module is then broken.
 
+mod json;
+
 use crate::model::{CheckResult, CheckStatus};
 use crate::util::fs::{config_home, expand_home_path, file_exists, join_path, read_file};
 use crate::util::shell::command_word;
 use crate::util::strings::{expand_env_vars, push_unique_capped, Detail};
+use json::Value;
 
 const GROUP: &str = "Desktop";
 const CONFIG_MAX_BYTES: usize = 1 << 20;
@@ -45,6 +48,7 @@ fn resolve_script(prog: &str, config_dir: &str) -> String {
     join_path(config_dir, prog.strip_prefix("./").unwrap_or(prog))
 }
 
+#[cfg(test)]
 #[derive(Debug, PartialEq)]
 enum Token {
     Str(String),
@@ -56,67 +60,88 @@ enum Token {
 /// Tokenize JSONC: strings (with escapes decoded), colons, and everything
 /// else. `//` line and `/* */` block comments are dropped (only outside
 /// strings; an unterminated block comment runs to the end of the input).
+#[cfg(test)]
 fn tokenize(content: &str) -> Vec<Token> {
+    let input: Vec<char> = content.chars().collect();
     let mut tokens = Vec::new();
-    let mut it = content.chars().peekable();
-    while let Some(c) = it.next() {
-        match c {
-            '/' if it.peek() == Some(&'/') => {
-                for c2 in it.by_ref() {
-                    if c2 == '\n' {
-                        break;
-                    }
+    let mut pos = 0;
+    while pos < input.len() {
+        match input[pos] {
+            '/' if input.get(pos + 1) == Some(&'/') => {
+                pos += 2;
+                while pos < input.len() && input[pos] != '\n' {
+                    pos += 1;
                 }
             }
-            '/' if it.peek() == Some(&'*') => {
-                it.next(); // the '*' of the opener
-                let mut prev = '\0';
-                for c2 in it.by_ref() {
-                    if prev == '*' && c2 == '/' {
-                        break;
-                    }
-                    prev = c2;
+            '/' if input.get(pos + 1) == Some(&'*') => {
+                pos += 2;
+                while pos + 1 < input.len() && (input[pos], input[pos + 1]) != ('*', '/') {
+                    pos += 1;
                 }
+                pos = (pos + 2).min(input.len());
             }
             '"' => {
-                // A backslash escapes the next char; a trailing lone
-                // backslash is kept.
-                let mut buf = String::new();
-                while let Some(c2) = it.next() {
-                    match c2 {
-                        '"' => break,
-                        '\\' => buf.push(it.next().unwrap_or('\\')),
-                        _ => buf.push(c2),
-                    }
+                if let Some(value) = json::token_string(&input, &mut pos) {
+                    tokens.push(Token::Str(value));
+                } else {
+                    break;
                 }
-                tokens.push(Token::Str(buf));
             }
-            ':' => tokens.push(Token::Colon),
-            c if c.is_whitespace() => {}
-            _ => tokens.push(Token::Other),
+            ':' => {
+                tokens.push(Token::Colon);
+                pos += 1;
+            }
+            c if c.is_whitespace() => pos += 1,
+            _ => {
+                tokens.push(Token::Other);
+                pos += 1;
+            }
         }
     }
     tokens
 }
 
 /// The command strings of `"<command key>": "<command>"` pairs in `content`.
-fn command_values(content: &str) -> Vec<String> {
-    let tokens = tokenize(content);
-    let mut out = Vec::new();
-    for w in tokens.windows(3) {
-        if let [Token::Str(key), Token::Colon, Token::Str(value)] = w {
-            if is_command_key(key) {
-                out.push(value.clone());
+fn collect_commands(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::Object(entries) => {
+            for (key, value) in entries {
+                if is_command_key(key) {
+                    if let Value::String(command) = value {
+                        out.push(command.clone());
+                    }
+                } else if key != "include" {
+                    collect_commands(value, out);
+                }
             }
         }
+        Value::Array(values) => {
+            for value in values {
+                collect_commands(value, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+fn command_values(content: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(value) = json::parse(content) {
+        collect_commands(&value, &mut out);
     }
     out
 }
 
-fn scan_commands(content: &str, config_dir: &str, missing: &mut Vec<String>, checked: &mut i32) {
-    for cmd in command_values(content) {
+fn scan_commands(
+    commands: &[String],
+    config_dir: &str,
+    missing: &mut Vec<String>,
+    checked: &mut i32,
+) {
+    for cmd in commands {
         // sh -c expands environment variables before running the program.
-        let Some(prog) = command_word(&cmd) else {
+        let Some(prog) = command_word(cmd) else {
             continue;
         };
         let expanded = expand_env_vars(prog);
@@ -128,6 +153,164 @@ fn scan_commands(content: &str, config_dir: &str, missing: &mut Vec<String>, che
             push_unique_capped(missing, prog, SET_CAP);
         }
     }
+}
+
+const INCLUDE_MAX_FILES: usize = 64;
+const INCLUDE_MAX_DEPTH: usize = 32;
+const INCLUDE_MAX_BYTES: usize = 4 << 20;
+
+struct Traversal {
+    active: Vec<std::path::PathBuf>,
+    files: usize,
+    references: usize,
+    bytes: usize,
+    incomplete: bool,
+}
+
+impl Traversal {
+    fn load(&mut self, path: &str, config_dir: &str, depth: usize) -> Option<Value> {
+        if depth > INCLUDE_MAX_DEPTH || self.files >= INCLUDE_MAX_FILES {
+            self.incomplete = true;
+            return None;
+        }
+        let mut identity = std::path::PathBuf::new();
+        for component in std::path::Path::new(path).components() {
+            match component {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    identity.pop();
+                }
+                other => identity.push(other.as_os_str()),
+            }
+        }
+        if self.active.contains(&identity) {
+            self.incomplete = true;
+            return None;
+        }
+        self.files += 1;
+        let Some(content) = read_file(path, CONFIG_MAX_BYTES) else {
+            self.incomplete = true;
+            return None;
+        };
+        self.bytes = self.bytes.saturating_add(content.len());
+        if self.bytes > INCLUDE_MAX_BYTES {
+            self.incomplete = true;
+            return None;
+        }
+        let Some(mut value) = json::parse(&content) else {
+            self.incomplete = true;
+            return None;
+        };
+        self.active.push(identity);
+        self.resolve_bars(&mut value, config_dir, depth);
+        self.active.pop();
+        Some(value)
+    }
+
+    fn resolve_bars(&mut self, value: &mut Value, config_dir: &str, depth: usize) {
+        match value {
+            Value::Array(bars) => {
+                for bar in bars {
+                    self.resolve_bar(bar, config_dir, depth);
+                }
+            }
+            _ => self.resolve_bar(value, config_dir, depth),
+        }
+    }
+
+    fn resolve_bar(&mut self, value: &mut Value, config_dir: &str, depth: usize) {
+        let Value::Object(entries) = value else {
+            self.incomplete = true;
+            return;
+        };
+        let includes = entries
+            .iter()
+            .find(|(key, _)| key == "include")
+            .map(|(_, v)| v.clone());
+        let paths = match includes {
+            None => Vec::new(),
+            Some(Value::String(path)) => vec![path],
+            Some(Value::Array(paths)) => {
+                let mut out = Vec::new();
+                for path in paths {
+                    if let Value::String(path) = path {
+                        out.push(path);
+                    } else {
+                        self.incomplete = true;
+                    }
+                }
+                out
+            }
+            _ => {
+                self.incomplete = true;
+                Vec::new()
+            }
+        };
+        for path in paths {
+            if self.references >= INCLUDE_MAX_FILES {
+                self.incomplete = true;
+                break;
+            }
+            self.references += 1;
+            let expanded = expand_env_vars(&expand_home_path(&path));
+            if expanded.contains(['$', '`', '*', '?', '[']) {
+                self.incomplete = true;
+                continue;
+            }
+            let mut candidates = vec![expanded.clone()];
+            if !expanded.starts_with('/') {
+                if let Ok(dir) = std::env::var("WAYBAR_CONFIG_DIR") {
+                    candidates.push(join_path(&dir, &expanded));
+                }
+                candidates.push(join_path(config_dir, &expanded));
+                if let Ok(home) = std::env::var("HOME") {
+                    candidates.push(join_path(&join_path(&home, ".config/waybar"), &expanded));
+                    candidates.push(join_path(&join_path(&home, "waybar"), &expanded));
+                }
+                candidates.push(join_path("/etc/xdg/waybar", &expanded));
+            }
+            let resolved = candidates
+                .into_iter()
+                .find(|candidate| file_exists(candidate));
+            let Some(resolved) = resolved else {
+                self.incomplete = true;
+                continue;
+            };
+            if let Some(included) = self.load(&resolved, config_dir, depth + 1) {
+                if matches!(included, Value::Object(_)) {
+                    merge(value, included);
+                } else {
+                    self.incomplete = true;
+                }
+            }
+        }
+    }
+}
+
+fn merge(destination: &mut Value, source: Value) {
+    if let (Value::Object(dst), Value::Object(src)) = (destination, source) {
+        let mut positions: std::collections::HashMap<String, usize> = dst
+            .iter()
+            .enumerate()
+            .map(|(i, (key, _))| (key.clone(), i))
+            .collect();
+        for (key, value) in src {
+            if let Some(&index) = positions.get(&key) {
+                merge(&mut dst[index].1, value);
+            } else {
+                positions.insert(key.clone(), dst.len());
+                dst.push((key, value));
+            }
+        }
+    }
+}
+
+fn incomplete_row() -> CheckResult {
+    CheckResult::problem(
+        "waybar-scripts", GROUP, CheckStatus::Warn,
+        "Could not fully inspect Waybar config", "",
+        "The Waybar configuration or an included file could not be fully inspected. Check its syntax, include paths and recursion limits before relying on this result.",
+    )
 }
 
 pub fn check_scripts(results: &mut Vec<CheckResult>) {
@@ -149,23 +332,27 @@ pub fn check_scripts(results: &mut Vec<CheckResult>) {
         return;
     };
 
-    let content = match read_file(&cfg, CONFIG_MAX_BYTES) {
-        Some(c) => c,
-        None => {
-            results.push(CheckResult::new(
-                "waybar-scripts",
-                GROUP,
-                CheckStatus::Skip,
-                "Could not read Waybar config",
-                "",
-            ));
-            return;
-        }
+    let mut traversal = Traversal {
+        active: Vec::new(),
+        files: 0,
+        references: 0,
+        bytes: 0,
+        incomplete: false,
     };
-
+    let Some(value) = traversal.load(&cfg, &dir, 0) else {
+        results.push(incomplete_row());
+        return;
+    };
+    let mut commands = Vec::new();
+    collect_commands(&value, &mut commands);
     let mut missing: Vec<String> = Vec::new();
     let mut checked = 0;
-    scan_commands(&content, &dir, &mut missing, &mut checked);
+    scan_commands(&commands, &dir, &mut missing, &mut checked);
+
+    if missing.is_empty() && traversal.incomplete {
+        results.push(incomplete_row());
+        return;
+    }
 
     if missing.is_empty() {
         let msg = if checked == 0 {
@@ -182,7 +369,12 @@ pub fn check_scripts(results: &mut Vec<CheckResult>) {
         ));
         return;
     }
-    results.push(missing_scripts_row(&missing));
+    let mut row = missing_scripts_row(&missing);
+    if traversal.incomplete {
+        row.message.push_str(" (scan incomplete)");
+        row.explain = "Your Waybar config references missing local scripts, and some configuration could not be inspected. Check the scripts, include paths, syntax and recursion limits.";
+    }
+    results.push(row);
 }
 
 /// The single FAIL row for every script that was not found; the names go in
@@ -225,7 +417,12 @@ mod tests {
     fn scan(content: &str, config_dir: &str) -> (Vec<String>, i32) {
         let mut missing = Vec::new();
         let mut checked = 0;
-        scan_commands(content, config_dir, &mut missing, &mut checked);
+        scan_commands(
+            &command_values(content),
+            config_dir,
+            &mut missing,
+            &mut checked,
+        );
         (missing, checked)
     }
 
