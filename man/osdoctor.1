@@ -264,7 +264,10 @@ program and osdoctor never runs it.
 .TP
 .I $XDG_CONFIG_HOME/waybar/config.jsonc ", " $XDG_CONFIG_HOME/waybar/config
 The programs of command fields (\fBexec\fR, \fBexec\-*\fR, \fBon\-*\fR) that
-point at local scripts must exist. JSONC comments are ignored.
+point at local scripts must exist. JSONC comments and string escapes are
+handled. Includes are followed in Waybar precedence order per bar, without
+running commands. Cycles, unreadable files, unsupported include patterns and
+scan limits produce a warning; missing scripts still produce one failure row.
 .TP
 .I /var/lib/pacman/db.lck
 Presence indicates a locked pacman database. Skipped when pacman is not

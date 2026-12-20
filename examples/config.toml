@@ -13,5 +13,6 @@ upgrade_warn_days = 30     # WARN when the last full system upgrade is older tha
 #   off   the check does not run and is not reported
 #   warn  a WARN or FAIL result from this check is reported as WARN
 #   fail  a WARN or FAIL result from this check is reported as FAIL
+# Inspect Waybar command fields and ordered includes without running commands.
 waybar-scripts = "warn"
 # pacman-log = "off"
