@@ -26,12 +26,13 @@ The feature build needs libsystemd and libalpm installed, which every Arch syste
 | `build-combined` | `archlinux:latest` container | both features together, as [`packaging/PKGBUILD`](../packaging/PKGBUILD) builds them: lints, builds, links libsystemd and libalpm, passes the tests and runs the smoke run |
 | `build-msrv` | `archlinux:latest` container, Rust 1.85.0 | the declared `rust-version`: the default build and the both-features build compile with `cargo +1.85.0 build --locked` |
 
-The smoke run only asserts that `scan` runs and that `--json` is valid JSON: a CI runner has no Wayland session or pacman, so its exit code is not meaningful.
+The default and combined jobs also validate actual release-binary reports and check listings against the version 1 JSON Schemas. Generated selections check registry membership, one row per selected check, group and key order, totals, severity, optional fields, strict exit codes and empty-scan exit 3. The other smoke runs only check that `scan` runs and produces valid JSON.
 
 ## Where tests live
 
 - Unit tests sit next to the code in `#[cfg(test)] mod tests`.
 - [`tests/cli.rs`](../tests/cli.rs) runs the real binary for exit codes, usage errors and config handling.
+- [`tests/json_contract.rs`](../tests/json_contract.rs) checks the real listing against the registry. [`tests/json_schema_contract.py`](../tests/json_schema_contract.py) validates real CLI JSON and generated selections; it needs Python 3 and the `jsonschema` package (Draft 2020-12 support). Run `python3 tests/json_schema_contract.py target/release/osdoctor` after building each release variant.
 - [`tests/json_golden.rs`](../tests/json_golden.rs) and [`tests/text_golden.rs`](../tests/text_golden.rs) compare the renderers with [`examples/`](../examples/) ([`output.md`](output.md)).
 
 ## Isolation from the host

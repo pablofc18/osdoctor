@@ -18,6 +18,9 @@ jobs:
       - name: Install Rust (stable)
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
 
+      - name: Install JSON Schema validator
+        run: sudo apt-get update && sudo apt-get install -y python3-jsonschema
+
       - name: Format check
         run: cargo fmt --check
 
@@ -29,6 +32,9 @@ jobs:
 
       - name: Test
         run: cargo test --locked
+
+      - name: Validate real JSON contract
+        run: /usr/bin/python3 tests/json_schema_contract.py ./target/release/osdoctor
 
       - name: Smoke test
         run: |
@@ -112,7 +118,7 @@ jobs:
     container: archlinux:latest
     steps:
       - name: Install toolchain and libraries
-        run: pacman -Syu --noconfirm git base-devel rust python systemd-libs pacman
+        run: pacman -Syu --noconfirm git base-devel rust python python-jsonschema systemd-libs pacman
 
       - uses: actions/checkout@v7
 
@@ -129,6 +135,9 @@ jobs:
 
       - name: Test (libsystemd,libalpm)
         run: cargo test --locked --features libsystemd,libalpm
+
+      - name: Validate real JSON contract
+        run: python tests/json_schema_contract.py ./target/release/osdoctor
 
       - name: Smoke test
         run: |

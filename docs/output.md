@@ -13,7 +13,7 @@ These are relied on by scripts and must not change without a deliberate, announc
 - exit codes: 0 clean, 1 warnings, 2 failures (or any warning under `--strict`), 3 usage, no checks run, or internal error (an argument that is not valid UTF-8 is a usage error, never a panic);
 - the JSON `status` is the worst status present and ignores `--strict`.
 
-Adding a new optional JSON key is compatible; renaming, reordering or removing one is not.
+Adding a new optional JSON key is compatible; renaming, reordering or removing one is not. The version 1 JSON Schema documents for [reports](../schemas/report-v1.schema.json) and [listings](../schemas/checks-v1.schema.json) allow additional properties. They describe the shape of actual CLI output, not ordering or cross-field invariants. A scan that runs no checks has no report and exits 3.
 
 ## Text report
 
