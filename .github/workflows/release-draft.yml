@@ -5,6 +5,7 @@ on:
     tags: ["v*.*.*"]
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -26,6 +27,7 @@ jobs:
     needs: validate
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: write
     steps:
       - uses: actions/checkout@v7
