@@ -10,10 +10,12 @@
 ## Cutting a release
 
 1. Bump `version` in [`Cargo.toml`](../Cargo.toml), refresh [`Cargo.lock`](../Cargo.lock) (`cargo build`), and update the man page header.
-2. Merge that through a pull request with CI green, then tag the merge commit `vX.Y.Z` and push the tag.
-3. In [`packaging/PKGBUILD`](../packaging/PKGBUILD), set `pkgver`, reset `pkgrel=1`, and pin `sha256sums` to the GitHub tarball of the tag (`updpkgsums` inside [`packaging/`](../packaging/)).
-4. Regenerate [`packaging/.SRCINFO`](../packaging/.SRCINFO) with `makepkg --printsrcinfo > .SRCINFO` and verify with `makepkg -si`.
-5. Merge the packaging change in its own pull request.
+2. Merge that through a pull request with CI green, wait for the main CI workflow run to succeed, then create and push the stable tag `vX.Y.Z` on the exact merge commit in `main`.
+3. The separate [release-draft workflow](../.github/workflows/release-draft.yml) checks that the tag matches `Cargo.toml`, its exact commit is on `main`, and the latest main CI workflow run for that commit succeeded. It then creates or updates one draft GitHub Release from the matching `CHANGELOG.md` section. If the tag was pushed before CI finished, rerun the workflow after CI succeeds. A published Release is never changed; invalid tags and commits stop before the write job.
+4. Review the draft and publish it manually when ready. The workflow does not attach binaries or update packaging.
+5. In [`packaging/PKGBUILD`](../packaging/PKGBUILD), set `pkgver`, reset `pkgrel=1`, and pin `sha256sums` to the GitHub tarball of the tag (`updpkgsums` inside [`packaging/`](../packaging/)).
+6. Regenerate [`packaging/.SRCINFO`](../packaging/.SRCINFO) with `makepkg --printsrcinfo > .SRCINFO` and verify with `makepkg -si`.
+7. Merge the packaging change in its own pull request.
 
 The checksum can only be pinned after the tag exists, which is why packaging is a separate step.
 

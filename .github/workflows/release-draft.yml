@@ -1,0 +1,44 @@
+name: Release draft
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Validate tag, version, main membership, CI and changelog
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VALIDATE_ONLY: "1"
+        run: python3 .github/scripts/prepare-release-draft.py
+
+  draft:
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    concurrency:
+      group: release-draft-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Create or update draft Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/prepare-release-draft.py

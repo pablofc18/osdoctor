@@ -24,4 +24,4 @@ Every page under [`docs/`](./) is listed below with a line on what it owns; [`te
 ## How it is checked and shipped
 
 - [`testing.md`](testing.md): the local gate, the CI jobs, how tests stay isolated from the host, and the golden-file workflow.
-- [`release.md`](release.md): versioning, tagging, the PKGBUILD and `.SRCINFO`, and the planned AUR package.
+- [`release.md`](release.md): versioning, tagging, the GitHub Release draft workflow, the PKGBUILD and `.SRCINFO`, and the planned AUR package.
