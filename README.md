@@ -175,9 +175,10 @@ directly via libalpm instead of shelling out to `pacman -Qdtq`:
 cargo build --release --features libalpm
 ```
 
-This needs libalpm (provided by `pacman` on Arch). The libalpm backend is tried
-first and falls back to `pacman -Qdtq` on a hard error. The two features are
-independent and can be combined: `--features libsystemd,libalpm`.
+This needs libalpm (provided by `pacman` on Arch). The libalpm backend uses
+`pacman-conf` to resolve pacman's configured database path, and falls back to
+`pacman -Qdtq` if configuration resolution or the database query fails. The two
+features are independent and can be combined: `--features libsystemd,libalpm`.
 
 Both orphan-query paths need Bubblewrap at `/usr/bin/bwrap`, working user
 namespaces, and Linux 5.11 or newer. Without the sandbox, the check reports WARN and

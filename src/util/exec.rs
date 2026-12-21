@@ -58,9 +58,18 @@ pub fn run_capture_timeout(program: &str, args: &[&str], timeout: Duration) -> C
 }
 
 pub(crate) fn capture(command: &mut Command, timeout: Duration) -> Captured {
+    capture_with_stdin(command, timeout, Stdio::null())
+}
+
+#[cfg(feature = "libalpm")]
+pub(crate) fn capture_with_inherited_stdin(command: &mut Command, timeout: Duration) -> Captured {
+    capture_with_stdin(command, timeout, Stdio::inherit())
+}
+
+fn capture_with_stdin(command: &mut Command, timeout: Duration, stdin: Stdio) -> Captured {
     let deadline = Instant::now() + timeout;
     let Ok(mut child) = command
-        .stdin(Stdio::null())
+        .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .process_group(0)

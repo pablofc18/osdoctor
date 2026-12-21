@@ -6,9 +6,11 @@
 //! it - the same set `pacman -Qdt` reports.
 
 use super::packages::{Query, QueryStatus, DETAIL_CAP};
+use crate::util::exec::{capture_with_inherited_stdin, Exit, DEFAULT_TIMEOUT};
 use crate::util::strings::Detail;
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int, c_void};
+use std::process::Command;
 
 #[repr(C)]
 struct AlpmHandle {
@@ -46,6 +48,7 @@ extern "C" {
     fn alpm_errno(handle: *mut AlpmHandle) -> c_int;
     fn alpm_release(handle: *mut AlpmHandle) -> c_int;
     fn alpm_get_localdb(handle: *mut AlpmHandle) -> *mut AlpmDb;
+    fn alpm_db_get_valid(db: *mut AlpmDb) -> c_int;
     fn alpm_db_get_pkgcache(db: *mut AlpmDb) -> *mut AlpmList;
     fn alpm_list_next(list: *const AlpmList) -> *mut AlpmList;
     fn alpm_list_free(list: *mut AlpmList);
@@ -86,24 +89,46 @@ fn unavailable() -> Query {
     }
 }
 
+fn configured_paths() -> Option<(CString, CString)> {
+    // The protected worker already has null stdin; reopening /dev/null for
+    // writing fails on its read-only mounts.
+    let result = capture_with_inherited_stdin(
+        Command::new("pacman-conf").args(["RootDir", "DBPath"]),
+        DEFAULT_TIMEOUT,
+    );
+    if result.exit != Exit::Code(0) || !result.stderr.is_empty() {
+        return None;
+    }
+    let mut lines = result.stdout.lines();
+    let root = lines.next()?.strip_prefix("RootDir = ")?;
+    let db = lines.next()?.strip_prefix("DBPath = ")?;
+    if lines.next().is_some() || !root.starts_with('/') || !db.starts_with('/') {
+        return None;
+    }
+    Some((CString::new(root).ok()?, CString::new(db).ok()?))
+}
+
 /// Enumerate orphan packages by reading the local pacman DB via libalpm.
-/// Returns Unavailable on any hard error (init/db failure) so the caller falls
-/// back to the pacman shell-out.
+/// Returns Unavailable when configuration or the database cannot be resolved,
+/// so the caller falls back to pacman.
 pub fn query() -> Query {
+    let Some((root, dbpath)) = configured_paths() else {
+        return unavailable();
+    };
     // SAFETY: plain FFI calls into libalpm following its API contract. The
     // package cache is owned by the handle (not freed here); the lists from
     // compute_requiredby/optionalfor are owned by us and freed with
     // free_list. Package names borrow from the cache, which outlives the loop.
     unsafe {
         let mut err: c_int = 0;
-        let raw = alpm_initialize(c"/".as_ptr(), c"/var/lib/pacman/".as_ptr(), &mut err);
+        let raw = alpm_initialize(root.as_ptr(), dbpath.as_ptr(), &mut err);
         if raw.is_null() {
             return unavailable();
         }
         let handle = Handle(raw);
 
         let db = alpm_get_localdb(handle.0);
-        if db.is_null() {
+        if db.is_null() || alpm_db_get_valid(db) != 0 {
             return unavailable();
         }
 
@@ -120,18 +145,24 @@ pub fn query() -> Query {
                 continue;
             }
             let requiredby = alpm_pkg_compute_requiredby(pkg);
+            let required_error = requiredby.is_null() && alpm_errno(handle.0) != 0;
             let optionalfor = alpm_pkg_compute_optionalfor(pkg);
+            let optional_error = optionalfor.is_null() && alpm_errno(handle.0) != 0;
             let is_orphan = requiredby.is_null() && optionalfor.is_null();
             free_list(requiredby);
             free_list(optionalfor);
+            if required_error || optional_error {
+                return unavailable();
+            }
             if !is_orphan {
                 continue;
             }
             count += 1;
             let name = alpm_pkg_get_name(pkg);
-            if !name.is_null() {
-                detail.append(&CStr::from_ptr(name).to_string_lossy());
+            if name.is_null() {
+                return unavailable();
             }
+            detail.append(&CStr::from_ptr(name).to_string_lossy());
         }
         drop(handle);
 
