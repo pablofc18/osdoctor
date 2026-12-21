@@ -10,30 +10,17 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
-    outputs:
-      release_tag: ${{ steps.release.outputs.tag }}
-      release_name: ${{ steps.release.outputs.name }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
 
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.x"
-
       - name: Validate tag, version, main membership, CI and changelog
-        id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          GITHUB_REF_NAME: ${{ github.ref_name }}
-          GITHUB_SHA: ${{ github.sha }}
           VALIDATE_ONLY: "1"
-        run: |
-          python3 .github/scripts/prepare-release-draft.py
-          echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
-          echo "name=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+        run: python3 .github/scripts/prepare-release-draft.py
 
   draft:
     needs: validate
@@ -49,6 +36,4 @@ jobs:
       - name: Create or update draft Release
         env:
           GH_TOKEN: ${{ github.token }}
-          GITHUB_REF_NAME: ${{ needs.validate.outputs.release_tag }}
-          GITHUB_SHA: ${{ github.sha }}
         run: python3 .github/scripts/prepare-release-draft.py

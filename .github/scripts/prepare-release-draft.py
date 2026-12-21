@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate a release tag and prepare its GitHub Release draft."""
 
+import json
 import os
 import re
 import subprocess
@@ -27,20 +28,17 @@ def main() -> None:
     if subprocess.run(["git", "merge-base", "--is-ancestor", sha, "FETCH_HEAD"]).returncode != 0:
         raise SystemExit(f"Tagged commit {sha} is not on main")
 
-    checks = run("gh", "api", f"repos/{{owner}}/{{repo}}/commits/{sha}/check-runs", "--jq", '.check_runs[] | select(.status != "completed" or .conclusion != "success") | .name')
-    if checks:
-        raise SystemExit(f"CI is not successful for {sha}: {checks}")
-    total = run("gh", "api", f"repos/{{owner}}/{{repo}}/commits/{sha}/check-runs", "--jq", '.total_count')
-    if total == "0":
-        raise SystemExit(f"No CI checks found for {sha}")
+    runs = json.loads(run("gh", "api", f"repos/{{owner}}/{{repo}}/actions/workflows/ci.yml/runs?head_sha={sha}&branch=main&event=push&per_page=1"))["workflow_runs"]
+    if not runs or runs[0]["status"] != "completed" or runs[0]["conclusion"] != "success":
+        raise SystemExit(f"Latest main CI run is not successful for {sha}")
 
     changelog = Path("CHANGELOG.md").read_text()
-    heading = re.compile(rf"^## \[{re.escape(version)}\](?:\s|$)", re.M)
+    heading = re.compile(rf"^## \[{re.escape(version)}\](?:[^\S\n][^\n]*)?$", re.M)
     match = heading.search(changelog)
     if not match:
         raise SystemExit(f"No CHANGELOG.md section for {version}")
     next_heading = re.search(r"^## \[", changelog[match.end():], re.M)
-    notes = changelog[match.start():match.end() + next_heading.start()] if next_heading else changelog[match.start():]
+    notes = changelog[match.end():match.end() + next_heading.start()] if next_heading else changelog[match.end():]
     notes = notes.strip()
     if not notes:
         raise SystemExit(f"CHANGELOG.md section for {version} is empty")
@@ -48,26 +46,24 @@ def main() -> None:
     if os.environ.get("VALIDATE_ONLY") == "1":
         return
 
-    release = subprocess.run(
-        ["gh", "api", f"repos/{{owner}}/{{repo}}/releases/tags/{tag}"],
-        text=True,
-        capture_output=True,
-    )
-    if release.returncode == 0:
-        import json
-
-        existing = json.loads(release.stdout)
+    releases = json.loads(run("gh", "api", "--paginate", "--slurp", "repos/{owner}/{repo}/releases?per_page=100"))
+    matching = [release for page in releases for release in page if release["tag_name"] == tag]
+    if len(matching) > 1:
+        raise SystemExit(f"Multiple releases already exist for {tag}; refusing to modify them")
+    if matching:
+        existing = matching[0]
         if not existing["draft"]:
             raise SystemExit(f"Release {tag} is already published; refusing to modify it")
         subprocess.run(
-            ["gh", "api", f"repos/{{owner}}/{{repo}}/releases/{existing['id']}", "-X", "PATCH", "-f", f"name={tag}", "-f", f"body={notes}", "-F", "draft=true"],
+            ["gh", "api", f"repos/{{owner}}/{{repo}}/releases/{existing['id']}", "-X", "PATCH", "-f", f"name=osdoctor {version}", "-f", f"body={notes}", "-F", "draft=true"],
             check=True,
         )
     else:
         subprocess.run(
-            ["gh", "api", "repos/{owner}/{repo}/releases", "-X", "POST", "-f", f"tag_name={tag}", "-f", f"name={tag}", "-f", f"body={notes}", "-F", "draft=true"],
+            ["gh", "api", "repos/{owner}/{repo}/releases", "-X", "POST", "-f", f"tag_name={tag}", "-f", f"name=osdoctor {version}", "-f", f"body={notes}", "-F", "draft=true"],
             check=True,
         )
+
 
 
 if __name__ == "__main__":
