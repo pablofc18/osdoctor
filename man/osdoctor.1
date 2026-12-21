@@ -191,8 +191,10 @@ Responses over 1 MiB across standard output and standard error are discarded
 and reported as WARN. Diagnostic file reads have byte limits and a five-second
 read deadline.
 .PP
-The orphan-package check uses a read-only filesystem view for both libalpm and
-pacman. It reports WARN without querying the database if
+The orphan-package check uses pacman's configured database path. The libalpm
+backend resolves it with pacman-conf and falls back to pacman if configuration
+resolution or the database query fails. Both backends use a read-only filesystem
+view. The check reports WARN without querying the database if
 .B /usr/bin/bwrap
 or the required Linux namespaces are unavailable.
 .SH "EXIT STATUS"
