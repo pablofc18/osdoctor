@@ -29,6 +29,9 @@ jobs:
     permissions:
       actions: read
       contents: write
+    concurrency:
+      group: release-draft-${{ github.ref }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v7
         with:
