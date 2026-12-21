@@ -343,7 +343,12 @@ fi
   - `explain` - fixed explanation of the problem; present only with
     `--explain`, and only on `warn`/`fail` checks.
 
-A complete sample is in [`examples/sample-output.json`](examples/sample-output.json).
+A complete sample is in [`examples/sample-output.json`](examples/sample-output.json). Machine-readable JSON Schema
+(Draft 2020-12) is available for [reports](schemas/report-v1.schema.json) and
+[`checks --json` listings](schemas/checks-v1.schema.json). The schemas describe
+the current version 1 contract and permit additional optional properties.
+Ordering, cross-field totals and exit codes are documented here and checked
+separately; JSON Schema alone does not enforce them.
 
 ---
 
