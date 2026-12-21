@@ -55,7 +55,7 @@ def main() -> None:
         if not existing["draft"]:
             raise SystemExit(f"Release {tag} is already published; refusing to modify it")
         subprocess.run(
-            ["gh", "api", f"repos/{{owner}}/{{repo}}/releases/{existing['id']}", "-X", "PATCH", "-f", f"name=osdoctor {version}", "-f", f"body={notes}", "-F", "draft=true"],
+            ["gh", "api", f"repos/{{owner}}/{{repo}}/releases/{existing['id']}", "-X", "PATCH", "-f", f"tag_name={tag}", "-f", f"name=osdoctor {version}", "-f", f"body={notes}", "-F", "draft=true"],
             check=True,
         )
     else:
