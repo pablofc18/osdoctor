@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Until 1.0, check IDs, the JSON schema and exit codes stay stable
 ([docs/output.md](docs/output.md)).
 
+## [0.2.2] - 2026-12-21
+
+### Added
+
+- CI validates the checks and report JSON against versioned JSON Schemas.
+- The release workflow prepares a draft GitHub Release from the matching
+  changelog section after validating the tag and main CI.
+
+### Fixed
+
+- Waybar configuration parsing now handles JSONC escapes and includes, avoiding
+  false diagnostics for valid configurations using those features.
+- Package checks now honor pacman's configured database path instead of
+  assuming the default database location.
+
 ## [0.2.1] - 2026-12-19
 
 ### Fixed
