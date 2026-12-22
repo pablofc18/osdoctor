@@ -182,7 +182,24 @@ fn incomplete_tool_result(
         CheckStatus::Warn,
         format!("{prefix}: {tool} {reason}"),
         "",
-        "The tool's response was incomplete and was discarded. This check could not determine the result.",
+        match reason {
+            crate::util::exec::LOOKUP_TIMED_OUT => "A directory on PATH did not answer in time, usually because it is on a network or FUSE mount that stopped responding, so the tool could not be found or run. Check the PATH entries and the mounts behind them.",
+            crate::util::exec::SCAN_TIMED_OUT => "Earlier parts of the scan waited so long on filesystems or tools that did not respond that the overall time limit was reached. Fix what the earlier warnings report, then scan again.",
+            _ => "The tool's response was incomplete and was discarded. This check could not determine the result.",
+        },
+    )
+}
+
+/// The row for a check whose path did not answer: nothing is known, which is
+/// neither OK nor "not there".
+fn unanswered_result(id: &'static str, group: &'static str, what: &str) -> CheckResult {
+    CheckResult::problem(
+        id,
+        group,
+        CheckStatus::Warn,
+        format!("Could not check {what}: no response in time"),
+        "",
+        "A file or directory this check looks at did not answer in time, usually because it is on a network or FUSE mount that stopped responding, or the scan had already reached its overall time limit. Check the mounts behind it and the system journal.",
     )
 }
 
@@ -211,10 +228,7 @@ fn unexpected_query_failure(
     stderr: &str,
 ) -> Option<CheckResult> {
     use crate::util::exec::Exit;
-    if matches!(
-        exit,
-        Exit::Code(0) | Exit::TimedOut | Exit::OutputLimit | Exit::CaptureFailed
-    ) {
+    if matches!(exit, Exit::Code(0) | Exit::TimedOut) || exit.incomplete_output().is_some() {
         return None;
     }
     let unrelated = if tool == "systemctl" {

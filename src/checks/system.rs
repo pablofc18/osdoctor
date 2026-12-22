@@ -4,8 +4,9 @@
 
 use crate::config::{Config, Thresholds};
 use crate::model::{CheckResult, CheckStatus};
-use crate::util::fs::path_writable;
+use crate::util::fs::{path_writable, probe};
 use std::ffi::CStr;
+use std::io;
 use std::path::Path;
 
 const GROUP: &str = "System";
@@ -28,7 +29,12 @@ fn uname() -> Option<(String, String, String)> {
     }
 }
 
-fn statvfs_free_bytes(path: &str) -> Option<u64> {
+/// Ok(None) when statvfs failed; an error means it did not answer in time.
+fn statvfs_free_bytes(path: &'static str) -> io::Result<Option<u64>> {
+    probe(path, move || Ok(statvfs_now(path)))
+}
+
+fn statvfs_now(path: &str) -> Option<u64> {
     let c = std::ffi::CString::new(path).ok()?;
     unsafe {
         let mut vfs: libc::statvfs = std::mem::zeroed();
@@ -260,7 +266,10 @@ and suggests / is not mounted normally, for example inside a restricted containe
 }
 
 fn run_disk(results: &mut Vec<CheckResult>, t: &Thresholds) {
-    results.push(disk_result(statvfs_free_bytes("/"), t));
+    results.push(match statvfs_free_bytes("/") {
+        Ok(free) => disk_result(free, t),
+        Err(_) => super::unanswered_result("root-disk-space", GROUP, "root filesystem"),
+    });
 }
 
 const EXPLAIN_BOOT_LOW: &str = "The /boot partition has less free space than the configured \
@@ -303,18 +312,29 @@ fn boot_result(
 }
 
 fn run_boot(results: &mut Vec<CheckResult>, t: &Thresholds) {
-    let boot_dev = device_of("/boot");
-    let root_dev = device_of("/");
+    results.push(
+        boot_probe(t)
+            .unwrap_or_else(|_| super::unanswered_result("boot-disk-space", GROUP, "/boot")),
+    );
+}
+
+fn boot_probe(t: &Thresholds) -> io::Result<CheckResult> {
+    let boot_dev = probe("/boot", || Ok(device_of("/boot")))?;
+    let root_dev = probe("/", || Ok(device_of("/")))?;
     // Only look at free space when /boot is its own filesystem.
     let free = match (boot_dev, root_dev) {
-        (Some(b), Some(r)) if b != r => statvfs_free_bytes("/boot"),
+        (Some(b), Some(r)) if b != r => statvfs_free_bytes("/boot")?,
         _ => None,
     };
-    results.push(boot_result(root_dev, boot_dev, free, t));
+    Ok(boot_result(root_dev, boot_dev, free, t))
 }
 
 fn run_tmp(results: &mut Vec<CheckResult>) {
-    if path_writable("/tmp") {
+    let Ok(writable) = path_writable("/tmp") else {
+        results.push(super::unanswered_result("tmp-writable", GROUP, "/tmp"));
+        return;
+    };
+    if writable {
         results.push(CheckResult::new(
             "tmp-writable",
             GROUP,
@@ -349,14 +369,21 @@ fn modules_result(release: Option<&str>, root: &Path) -> CheckResult {
     let Some(release) = release else {
         return skip("Kernel release unknown".to_string());
     };
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return skip(format!("{} not readable", root.display()));
+    let listed = root.to_path_buf();
+    let listing = probe(&root.to_string_lossy(), move || {
+        Ok(std::fs::read_dir(listed)?
+            .filter_map(Result::ok)
+            .filter(|e| e.path().is_dir())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect::<Vec<String>>())
+    });
+    let mut installed = match listing {
+        Ok(installed) => installed,
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => {
+            return super::unanswered_result(ID, GROUP, "kernel modules");
+        }
+        Err(_) => return skip(format!("{} not readable", root.display())),
     };
-    let mut installed: Vec<String> = entries
-        .filter_map(Result::ok)
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
     if installed.is_empty() {
         return skip(format!("No kernel modules installed in {}", root.display()));
     }

@@ -264,6 +264,7 @@ pub fn run(args: &[String]) -> i32 {
         }
         config.restrict_to(only);
     }
+    crate::util::fs::start_scan();
     let mut results: Vec<CheckResult> = Vec::new();
     match cmd {
         Command::System => checks::run_system(&mut results, &config),

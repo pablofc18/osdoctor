@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Until 1.0, check IDs, the JSON schema and exit codes stay stable
 ([docs/output.md](docs/output.md)).
 
+## [Unreleased]
+
+### Changed
+
+- Invisible and text-reordering Unicode characters are shown as `?` in the text
+  report and escaped as `\uXXXX` in JSON.
+
+### Fixed
+
+- A filesystem that stops answering no longer stalls a scan: every path access
+  has a deadline, the scan has an overall limit, and the affected check warns.
+- Hyprland variable expansion has a size limit; a config that reaches it is
+  reported as not fully inspected.
+
 ## [0.2.2] - 2026-12-21
 
 ### Added
