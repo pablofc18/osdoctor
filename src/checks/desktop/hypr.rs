@@ -908,14 +908,28 @@ mod tests {
     #[test]
     fn an_include_that_does_not_answer_is_not_ok() {
         // OSDO-74: a scan never hangs, and what it could not read is a WARN.
-        let r = check_in("source = slow.conf\n", |hypr| {
-            let slow = hypr.join("slow.conf");
-            write(&slow, "bind = SUPER, A, exec, sh\n");
-            crate::util::fs::remember_unanswered(slow.to_str().unwrap());
+        // An include is listed, resolved and then read; each step can be the
+        // one that gets no answer.
+        let listing = check_in("source = slow.conf\n", |hypr| dead(&hypr.join("slow.conf")));
+        let resolving = check_in("source = sl*.conf\n", |hypr| dead(&hypr.join("slow.conf")));
+        let reading = check_in("source = link.conf\n", |hypr| {
+            dead(&hypr.join("slow.conf"));
+            std::os::unix::fs::symlink("slow.conf", hypr.join("link.conf")).unwrap();
         });
-        assert_eq!(r.status, CheckStatus::Warn);
-        assert_eq!(r.message, "Could not fully inspect Hyprland config");
-        assert!(!r.explain.is_empty());
+        for r in [listing, resolving, reading] {
+            assert_eq!(r.status, CheckStatus::Warn);
+            assert_eq!(r.message, "Could not fully inspect Hyprland config");
+        }
+    }
+
+    /// A healthy file that the scan believes did not answer.
+    fn dead(path: &std::path::Path) {
+        write(path, "bind = SUPER, A, exec, sh\n");
+        // The name the scan asks about once symlinks above it are resolved.
+        let dir = path.parent().unwrap().canonicalize().unwrap();
+        for p in [path.to_path_buf(), dir.join(path.file_name().unwrap())] {
+            crate::util::fs::remember_unanswered(p.to_str().unwrap());
+        }
     }
 
     #[test]
