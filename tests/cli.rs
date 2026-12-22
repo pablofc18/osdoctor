@@ -1259,8 +1259,9 @@ fn issue_57_unexpected_query_errors_are_warnings() {
 fn issue_59_waybar_unicode_escape_matches_literal_path() {
     let home = TempDir::new();
     let waybar = home.join("waybar");
-    std::fs::create_dir_all(waybar.join("scripts")).unwrap();
-    std::fs::write(waybar.join("scripts/present"), "#!/bin/sh\n").unwrap();
+    std::fs::create_dir_all(&waybar).unwrap();
+    std::fs::create_dir_all(home.join("scripts")).unwrap();
+    std::fs::write(home.join("scripts/present"), "#!/bin/sh\n").unwrap();
     let run = |config: &str| {
         std::fs::write(waybar.join("config.jsonc"), config).unwrap();
         bin_in(&home)
@@ -1304,8 +1305,9 @@ fn issue_59_waybar_include_finds_missing_script_in_one_row() {
 fn issue_59_waybar_include_precedence_and_per_bar_scope() {
     let home = TempDir::new();
     let waybar = home.join("waybar");
-    std::fs::create_dir_all(waybar.join("scripts")).unwrap();
-    std::fs::write(waybar.join("scripts/present"), "#!/bin/sh\n").unwrap();
+    std::fs::create_dir_all(&waybar).unwrap();
+    std::fs::create_dir_all(home.join("scripts")).unwrap();
+    std::fs::write(home.join("scripts/present"), "#!/bin/sh\n").unwrap();
     std::fs::write(
         waybar.join("config.jsonc"),
         r#"[
@@ -1331,8 +1333,10 @@ fn issue_59_waybar_include_precedence_and_per_bar_scope() {
         .unwrap();
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(out.status.code(), Some(2), "{stdout}");
-    assert!(stdout.contains("scripts/missing"), "{stdout}");
-    assert!(!stdout.contains("shadowed"), "{stdout}");
+    assert!(
+        stdout.contains("\"detail\": \"scripts/missing\""),
+        "{stdout}"
+    );
     assert_eq!(stdout.matches("\"id\": \"waybar-scripts\"").count(), 1);
 }
 
@@ -1384,8 +1388,9 @@ fn issue_59_waybar_cycle_warns_and_never_executes_scripts() {
 fn issue_59_waybar_surrogate_pair_matches_literal_path() {
     let home = TempDir::new();
     let waybar = home.join("waybar");
-    std::fs::create_dir_all(waybar.join("scripts")).unwrap();
-    std::fs::write(waybar.join("scripts/🔋"), "#!/bin/sh\n").unwrap();
+    std::fs::create_dir_all(&waybar).unwrap();
+    std::fs::create_dir_all(home.join("scripts")).unwrap();
+    std::fs::write(home.join("scripts/🔋"), "#!/bin/sh\n").unwrap();
     std::fs::write(
         waybar.join("config.jsonc"),
         r#"{"custom/a":{"exec":"scripts/\ud83d\udd0b"}}"#,
@@ -1499,4 +1504,84 @@ fn issue_59_waybar_missing_script_and_incomplete_scan_share_row() {
     assert!(stdout.contains("scripts/missing"), "{stdout}");
     assert!(stdout.contains("scan incomplete"), "{stdout}");
     assert_eq!(stdout.matches("\"id\": \"waybar-scripts\"").count(), 1);
+}
+
+/// The exit code and JSON of the Waybar check for a config home whose
+/// `waybar/` directory exists. It runs from that directory, so a path that
+/// osdoctor resolved against its own working directory would be found there.
+fn waybar_scripts(home: &Path, config_dir: Option<&str>) -> (Option<i32>, String) {
+    let mut cmd = bin_in(home);
+    if let Some(dir) = config_dir {
+        cmd.env("WAYBAR_CONFIG_DIR", dir);
+    }
+    let out = cmd
+        .args(["desktop", "--only", "waybar-scripts", "--json"])
+        .current_dir(home.join("waybar"))
+        .output()
+        .unwrap();
+    (out.status.code(), String::from_utf8(out.stdout).unwrap())
+}
+
+const RUNS_A_MISSING_SCRIPT: &str = r#"{"custom/a":{"exec":"~/scripts/missing.sh"}}"#;
+
+#[test]
+fn issue_73_waybar_config_wins_over_config_jsonc() {
+    let home = TempDir::new();
+    let waybar = home.join("waybar");
+    std::fs::create_dir_all(&waybar).unwrap();
+    std::fs::write(waybar.join("config"), RUNS_A_MISSING_SCRIPT).unwrap();
+    std::fs::write(waybar.join("config.jsonc"), r#"{"clock":{}}"#).unwrap();
+    let (code, stdout) = waybar_scripts(&home, None);
+    assert_eq!(code, Some(2), "{stdout}");
+    assert!(stdout.contains("~/scripts/missing.sh"), "{stdout}");
+}
+
+#[test]
+fn issue_73_waybar_config_dir_wins_over_the_config_home() {
+    let home = TempDir::new();
+    for dir in ["waybar", "bar"] {
+        std::fs::create_dir_all(home.join(dir)).unwrap();
+    }
+    std::fs::write(home.join("waybar/config"), r#"{"clock":{}}"#).unwrap();
+    std::fs::write(home.join("bar/config.jsonc"), RUNS_A_MISSING_SCRIPT).unwrap();
+    let (code, stdout) = waybar_scripts(&home, Some("~/bar"));
+    assert_eq!(code, Some(2), "{stdout}");
+    assert!(stdout.contains("~/scripts/missing.sh"), "{stdout}");
+}
+
+#[test]
+fn issue_73_waybar_relative_script_is_looked_up_in_the_home_directory() {
+    let home = TempDir::new();
+    let waybar = home.join("waybar");
+    std::fs::create_dir_all(waybar.join("scripts")).unwrap();
+    std::fs::write(waybar.join("scripts/x.sh"), "#!/bin/sh\n").unwrap();
+    std::fs::write(
+        waybar.join("config"),
+        r#"{"custom/a":{"exec":"./scripts/x.sh"}}"#,
+    )
+    .unwrap();
+    let (code, stdout) = waybar_scripts(&home, None);
+    assert_eq!(code, Some(2), "{stdout}");
+    assert!(stdout.contains("./scripts/x.sh"), "{stdout}");
+
+    std::fs::rename(waybar.join("scripts"), home.join("scripts")).unwrap();
+    let (code, stdout) = waybar_scripts(&home, None);
+    assert_eq!(code, Some(0), "{stdout}");
+    assert!(
+        stdout.contains("Waybar scripts resolved (1 checked)"),
+        "{stdout}"
+    );
+}
+
+#[test]
+fn issue_73_waybar_relative_include_is_looked_up_in_the_home_directory_first() {
+    let home = TempDir::new();
+    let waybar = home.join("waybar");
+    std::fs::create_dir_all(&waybar).unwrap();
+    std::fs::write(waybar.join("config"), r#"{"include":"extra.jsonc"}"#).unwrap();
+    std::fs::write(waybar.join("extra.jsonc"), r#"{"clock":{}}"#).unwrap();
+    std::fs::write(home.join("extra.jsonc"), RUNS_A_MISSING_SCRIPT).unwrap();
+    let (code, stdout) = waybar_scripts(&home, None);
+    assert_eq!(code, Some(2), "{stdout}");
+    assert!(stdout.contains("~/scripts/missing.sh"), "{stdout}");
 }

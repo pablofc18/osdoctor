@@ -247,11 +247,17 @@ Directory holding the Hyprland and Waybar configuration files when set to an
 absolute path; otherwise
 .IR ~/.config .
 .TP
+.B WAYBAR_CONFIG_DIR
+Directory where Waybar looks first for its configuration and included files.
+Set it for osdoctor as it is set for Waybar.
+.TP
 .B HOME
 Expands
 .B ~
 in configuration paths and commands; relative Hyprland exec commands resolve
-against it, as Hyprland runs them from the home directory.
+against it, as Hyprland runs them from the home directory. Relative paths in
+the Waybar configuration resolve against it too: Waybar uses the directory it
+was started in, which osdoctor cannot know and takes to be the home directory.
 .TP
 .B NO_COLOR
 If set, disables colorized output. Color is also disabled automatically when
@@ -272,10 +278,19 @@ start with a shell builtin or operator are not checked. When
 exists, Hyprland loads it instead of hyprland.conf, so the check is skipped: Lua is a
 program and osdoctor never runs it.
 .TP
-.I $XDG_CONFIG_HOME/waybar/config.jsonc ", " $XDG_CONFIG_HOME/waybar/config
+.I $XDG_CONFIG_HOME/waybar/config ", " $XDG_CONFIG_HOME/waybar/config.jsonc
+The file is chosen as Waybar chooses it: \fIconfig\fR before
+\fIconfig.jsonc\fR, in the first of \fB$WAYBAR_CONFIG_DIR\fR,
+.IR $XDG_CONFIG_HOME/waybar ,
+.IR ~/.config/waybar ,
+.I ~/waybar
+and
+.I /etc/xdg/waybar
+that has one. The check is skipped when none does.
 The programs of command fields (\fBexec\fR, \fBexec\-*\fR, \fBon\-*\fR) that
-point at local scripts must exist. JSONC comments and string escapes are
-handled. Includes are followed in Waybar precedence order per bar, without
+point at local scripts must exist; relative ones are looked up in the home
+directory, not in the configuration directory. JSONC comments and string
+escapes, including Waybar's own \fB\exNN\fR, are handled. Includes are followed in Waybar precedence order per bar, without
 running commands. Cycles, unreadable files, unsupported include patterns and
 scan limits produce a warning; missing scripts still produce one failure row.
 .TP

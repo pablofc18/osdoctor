@@ -7,6 +7,9 @@ pub(super) enum Value {
 }
 
 pub(super) fn parse(text: &str) -> Option<Value> {
+    // Waybar rewrites every `\x` this way before it parses, because JSON has
+    // no such escape.
+    let text = text.replace("\\x", "\\u00");
     let mut p = Parser {
         input: text.chars().collect(),
         pos: 0,
@@ -120,6 +123,8 @@ impl Parser {
                         _ => return None,
                     },
                 },
+                // jsoncpp, Waybar's parser, refuses these since 1.9.7, so
+                // Waybar does not start with such a config.
                 c if c < ' ' => return None,
                 c => out.push(c),
             }
@@ -215,5 +220,34 @@ mod tests {
             value,
             "quote: \" slash: / backslash: \\ controls: \u{8}\u{c}\n\r\t unicode: a🔋"
         );
+    }
+
+    #[test]
+    fn issue_73_reads_hexadecimal_escapes_like_waybar() {
+        // The values are what Waybar 0.16.0 with jsoncpp 1.9.8 reads. The
+        // second one is odd but real: Waybar replaces the text `\x` even
+        // behind another backslash.
+        for (json, expected) in [
+            (
+                r#""21\xb0C ~/scripts/\x62at.sh""#,
+                "21\u{b0}C ~/scripts/bat.sh",
+            ),
+            (r#""a\\x62""#, "a\\u0062"),
+        ] {
+            let Some(Value::String(value)) = parse(json) else {
+                panic!("{json} should parse");
+            };
+            assert_eq!(value, expected);
+        }
+    }
+
+    #[test]
+    fn issue_73_refuses_raw_control_characters_like_waybar() {
+        // The issue took them for accepted, but Waybar 0.16.0 with jsoncpp
+        // 1.9.8 stops on them: "Control character in string".
+        assert!(parse("\"a b\"").is_some());
+        for c in ['\t', '\n', '\u{1b}'] {
+            assert!(parse(&format!("\"a{c}b\"")).is_none(), "{c:?}");
+        }
     }
 }
