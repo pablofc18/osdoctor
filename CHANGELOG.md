@@ -11,6 +11,10 @@ Until 1.0, check IDs, the JSON schema and exit codes stay stable
 
 - Invisible and text-reordering Unicode characters are shown as `?` in the text
   report and escaped as `\uXXXX` in JSON.
+- `waybar-scripts` also reads `~/.config/waybar`, `~/waybar` and
+  `/etc/xdg/waybar`, as Waybar does. With no Waybar config of your own it was
+  SKIP; it now checks the packaged default, whose media player module runs a
+  script that the package does not install, so it can report FAIL.
 
 ### Fixed
 
@@ -18,6 +22,11 @@ Until 1.0, check IDs, the JSON schema and exit codes stay stable
   has a deadline, the scan has an overall limit, and the affected check warns.
 - Hyprland variable expansion has a size limit; a config that reaches it is
   reported as not fully inspected.
+- `waybar-scripts` reads the config file Waybar loads: `config` wins over
+  `config.jsonc`, and `WAYBAR_CONFIG_DIR` is searched first.
+- `waybar-scripts` looks up relative script paths in the home directory, where
+  Waybar normally starts, and no longer in the Waybar config directory.
+- `waybar-scripts` accepts the `\xNN` escapes Waybar accepts.
 
 ## [0.2.2] - 2026-12-21
 

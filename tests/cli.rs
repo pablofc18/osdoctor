@@ -1333,8 +1333,10 @@ fn issue_59_waybar_include_precedence_and_per_bar_scope() {
         .unwrap();
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(out.status.code(), Some(2), "{stdout}");
-    assert!(stdout.contains("scripts/missing"), "{stdout}");
-    assert!(!stdout.contains("shadowed"), "{stdout}");
+    assert!(
+        stdout.contains("\"detail\": \"scripts/missing\""),
+        "{stdout}"
+    );
     assert_eq!(stdout.matches("\"id\": \"waybar-scripts\"").count(), 1);
 }
 

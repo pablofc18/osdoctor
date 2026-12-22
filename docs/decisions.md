@@ -71,6 +71,12 @@ Both orphan backends run in the same Bubblewrap worker. A read-only filesystem v
 - `hyprctl binds -j` shows only a Lua reference for `exec_cmd` binds, not the command, so it cannot replace the scan.
 - `hyprctl eval` would run code inside the compositor, which a read-only scan must not do.
 
+## Waybar's files
+
+- The reference is Waybar's own code: `Config::findConfigPath` and `CONFIG_DIRS` for the order of files and directories, `util/json.hpp` for how strings are read. `/etc/xdg/waybar` is part of that order, so without a config of the user the packaged default is checked. `./resources/`, which only exists in Waybar's source tree, is left out.
+- Waybar runs its commands in the directory it was started in, which osdoctor cannot know. Relative paths are looked up in the home directory, where Hyprland and the systemd user manager start their programs, and the texts say so. Not judging them was rejected: a script that only exists in the config directory would then pass, although Waybar cannot start it.
+- `\x` escapes are read as Waybar rewrites them. Raw control characters inside a string stay unreadable: jsoncpp, Waybar's parser, has refused them since 1.9.7, so Waybar does not load such a config either.
+
 ## Parked: external check plugins (issue #5)
 
 A design exists (drop-in executables in `$XDG_CONFIG_HOME/osdoctor/checks.d/`, opt-in, never as root, ownership and permission checks like ssh's `authorized_keys`, ID from the file name, `status<TAB>message[<TAB>detail]` output, 5 s timeout, 64 KiB output cap, control characters stripped).
