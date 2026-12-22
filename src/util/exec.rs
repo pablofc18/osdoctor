@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn a_tool_behind_a_dead_path_entry_is_not_spawned() {
-        // OSDO-74: spawning a bare name would search PATH with no deadline.
+        // The hardening request: spawning a bare name would search PATH with no deadline.
         let _g = crate::ENV_MUTEX.lock().unwrap();
         let dead = crate::unique_dir("dead_tool_entry");
         crate::util::fs::remember_unanswered(dead.to_str().unwrap());

@@ -534,7 +534,7 @@ mod tests {
 
     #[test]
     fn a_path_that_did_not_answer_is_not_asked_again() {
-        // OSDO-74: a dead filesystem costs one deadline, not one per question.
+        // The hardening request: a dead filesystem costs one deadline, not one per question.
         static SLOTS: ReadSlots = ReadSlots::new(1);
         let dir = unique_dir("unanswered");
         let path = dir.to_str().unwrap();
@@ -556,7 +556,7 @@ mod tests {
 
     #[test]
     fn a_dead_path_entry_does_not_hide_the_entries_after_it() {
-        // OSDO-74: a PATH entry on a dead mount is reported, and the search goes on.
+        // The hardening request: a PATH entry on a dead mount is reported, and the search goes on.
         let _g = crate::ENV_MUTEX.lock().unwrap();
         let dead = unique_dir("dead_path_entry");
         let dead = dead.to_str().unwrap();

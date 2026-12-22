@@ -453,7 +453,7 @@ mod tests {
 
     #[test]
     fn a_script_that_does_not_answer_is_not_ok() {
-        // OSDO-74: a scan never hangs, and what it could not check is a WARN.
+        // The hardening request: a scan never hangs, and what it could not check is a WARN.
         let _g = crate::ENV_MUTEX.lock().unwrap();
         let dir = unique_dir("waybar_unanswered");
         std::fs::create_dir_all(dir.join("waybar")).unwrap();

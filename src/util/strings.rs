@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     fn invisible_and_reordering_characters_are_marked() {
-        // OSDO-74: they must not reach the report unmarked.
+        // The hardening request: they must not reach the report unmarked.
         for c in HIDDEN {
             let text = format!("safe{c}gnp.exe");
             assert_eq!(printable(&text), "safe?gnp.exe", "U+{:04X}", c as u32);
@@ -268,7 +268,7 @@ mod tests {
 
     #[test]
     fn ordinary_text_and_emoji_are_unchanged() {
-        // OSDO-74: letters, accents and emoji stay, joiners included.
+        // The hardening request: letters, accents and emoji stay, joiners included.
         for text in [
             "canci\u{f3}n cafe\u{301} \u{65e5}\u{672c} \u{5e9}\u{5dc}\u{5d5}\u{5dd}",
             // family, technician with skin tone, rainbow flag
@@ -285,7 +285,7 @@ mod tests {
 
     #[test]
     fn joiners_and_tags_outside_emoji_are_marked() {
-        // OSDO-74: the emoji exceptions do not let hidden text through.
+        // The hardening request: the emoji exceptions do not let hidden text through.
         assert_eq!(printable("ab\u{200d}cd"), "ab?cd");
         assert_eq!(printable("\u{1f468}\u{200d}x"), "\u{1f468}?x");
         assert_eq!(printable("\u{1f3f4}\u{e0072}\u{e007f}"), "\u{1f3f4}??");

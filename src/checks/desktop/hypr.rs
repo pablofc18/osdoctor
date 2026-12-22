@@ -907,7 +907,7 @@ mod tests {
 
     #[test]
     fn an_include_that_does_not_answer_is_not_ok() {
-        // OSDO-74: a scan never hangs, and what it could not read is a WARN.
+        // The hardening request: a scan never hangs, and what it could not read is a WARN.
         // An include is listed, resolved and then read; each step can be the
         // one that gets no answer.
         let listing = check_in("source = slow.conf\n", |hypr| dead(&hypr.join("slow.conf")));
@@ -934,7 +934,7 @@ mod tests {
 
     #[test]
     fn doubling_variables_stop_at_the_expansion_limit() {
-        // OSDO-74: variable expansion has a size limit. 40 doublings of ten
+        // The hardening request: variable expansion has a size limit. 40 doublings of ten
         // bytes would be 10 TiB without one.
         let mut body = String::from("bind = SUPER, A, exec, osd_bogus_before\n$a0 = xxxxxxxxxx\n");
         for i in 1..=40 {
@@ -951,7 +951,7 @@ mod tests {
 
     #[test]
     fn one_line_cannot_build_an_oversized_value() {
-        // OSDO-74: the limit applies while the text is built, so one line of
+        // The hardening request: the limit applies while the text is built, so one line of
         // many references never allocates their total.
         let mut scan = BindScan::default();
         assert!(scan.define_var(&format!("$big = {}", "x".repeat(40_000))));
@@ -961,7 +961,7 @@ mod tests {
 
     #[test]
     fn many_expansions_share_one_budget() {
-        // OSDO-74: each line is under the per-value limit, all of them are not.
+        // The hardening request: each line is under the per-value limit, all of them are not.
         let mut body = format!("$big = {}\n", "x".repeat(60_000));
         body.push_str(&"bind = SUPER, A, exec, sh $big\n".repeat(100));
         let r = check_in(&body, |_| {});
