@@ -364,7 +364,7 @@ fn incomplete_row() -> CheckResult {
     CheckResult::problem(
         "waybar-scripts", GROUP, CheckStatus::Warn,
         "Could not fully inspect Waybar config", "",
-        "The Waybar configuration or an included file could not be fully inspected. Check its syntax, include paths, recursion limits and that the file systems they point to respond before relying on this result.",
+        "The Waybar configuration or an included file could not be fully inspected. Check its syntax, include paths, recursion limits, the WAYBAR_CONFIG_DIR variable and that the file systems they point to respond before relying on this result.",
     )
 }
 
@@ -438,7 +438,7 @@ pub fn check_scripts(results: &mut Vec<CheckResult>) {
     let mut row = missing_scripts_row(&missing, cfg.starts_with(SYSTEM_DIR));
     if traversal.incomplete {
         row.message.push_str(" (scan incomplete)");
-        row.explain = "Your Waybar config references missing local scripts, and some configuration could not be inspected. Relative script paths are looked up in your home directory, where Waybar normally starts. Check the scripts, include paths, syntax and recursion limits.";
+        row.explain = "The Waybar config references missing local scripts, and some configuration could not be inspected. Relative script paths are looked up in your home directory, where Waybar normally starts. Check the scripts, include paths, syntax and recursion limits.";
     }
     results.push(row);
 }
