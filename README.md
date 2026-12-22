@@ -44,22 +44,23 @@ Packages
   ✓ pacman database is unlocked
   ✓ pacman log exists
   ✓ No orphan packages
-  ✓ No pending .pacnew/.pacsave files
+  ! 1 pending .pacnew/.pacsave file
+      /etc/pacman.conf.pacnew
   ✓ Last full system upgrade 5 days ago
 
 Desktop
   ✓ Wayland session detected
   ✓ Hyprland socket detected
   ✓ No Hyprland config errors
-  ! 1 Hyprland bind command not found
-      ghostty
+  - Hyprland Lua config: bind commands not checked
+      ~/.config/hypr/hyprland.lua
   ✗ 1 Waybar script not found
       ~/.config/waybar/scripts/battery
   ✓ xdg-desktop-portal and its Hyprland backend are ready
 
 Summary
   Status: FAIL
-  Checks: 20 ok, 1 warning, 1 failure
+  Checks: 19 ok, 1 warning, 1 failure, 1 skipped
 ```
 
 Output is colorized when writing to a terminal, and plain when piped or when
@@ -109,7 +110,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | Desktop  | `wayland-session`         | `XDG_SESSION_TYPE=wayland` (WARN when unset or another type; SKIP when unset or `tty` and no `WAYLAND_DISPLAY`, `DISPLAY` or `HYPRLAND_INSTANCE_SIGNATURE` is set) |
 | Desktop  | `hyprland-socket`         | Hyprland IPC path is a Unix socket (does not test responsiveness; SKIP when not running Hyprland)          |
 | Desktop  | `hyprland-config-errors`  | `hyprctl configerrors` reports no errors (FAIL lists them; SKIP when Hyprland or `hyprctl` is not available) |
-| Desktop  | `hyprland-binds`          | The program of each `exec` bind resolves to an executable (one WARN row counts the commands not found and lists them in the detail; follows `source =` includes, expands `$variables`); SKIP when `hyprland.lua` exists, because Hyprland then ignores `hyprland.conf` and Lua is not run |
+| Desktop  | `hyprland-binds`          | Retired: reports SKIP, because bind commands are not checked. Hyprland 0.57 and newer read only `hyprland.lua`, a program osdoctor does not run. The ID stays valid for `--only` and the configuration |
 | Desktop  | `waybar-scripts`          | Local scripts in Waybar command fields (`exec`, `exec-*`, `on-*`) exist; follows ordered includes and JSONC escapes without running commands (one FAIL row lists missing scripts; incomplete scans WARN) |
 | Desktop  | `xdg-portal`              | `xdg-desktop-portal`, and `xdg-desktop-portal-hyprland` under Hyprland, are installed and have not failed or been skipped, via `systemctl --user show`; a portal not started yet is fine, D-Bus starts it on demand; under Hyprland it also WARNs when no `*.portal` file in `/usr/share/xdg-desktop-portal/portals` lists `FileChooser`, since the Hyprland backend offers no file dialogs (`portals.conf` preferences are not modelled) (SKIP outside a graphical session, without a user session, or without the portal outside Hyprland) |
 
@@ -384,7 +385,7 @@ tests/                  integration tests (JSON + text goldens against examples/
 ```
 
 The crate dependencies are `libc`, `serde`, and `toml`. `libc` covers the
-handful of syscalls std does not expose (`uname`, `statvfs`, `glob`, `access`, `adjtimex`);
+handful of syscalls std does not expose (`uname`, `statvfs`, `access`, `adjtimex`);
 `serde` and `toml` parse the config file (`src/config.rs`). The optional
 `libsystemd` and `libalpm` features link those system libraries through small
 hand-written FFI modules (`src/checks/services_sdbus.rs`,
@@ -403,7 +404,7 @@ hand-written FFI modules (`src/checks/services_sdbus.rs`,
   input is ever passed to a shell.
 - **Bounded.** A file, directory or `PATH` entry that does not answer within 5
   seconds (a dead network or FUSE mount) is reported as WARN, and all waiting in
-  one scan ends after 60 seconds. Hyprland variable expansion has a size limit.
+  one scan ends after 60 seconds.
 - **No hidden text.** Control characters and invisible or text-reordering
   Unicode characters are shown as `?` in the text report and as `\uXXXX` escapes
   in JSON, where they parse to the same text (some check details already hold

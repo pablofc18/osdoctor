@@ -1,6 +1,6 @@
 //! Desktop checks: Wayland session, Hyprland socket, Hyprland config errors,
-//! Hyprland binds (hypr), Waybar scripts (waybar), and the desktop portal
-//! (portal).
+//! the retired Hyprland binds check (hypr), Waybar scripts (waybar), and the
+//! desktop portal (portal).
 
 pub(crate) mod hypr;
 pub(crate) mod portal;

@@ -10,13 +10,13 @@ A check appends exactly one `CheckResult` per run, unless it is turned off or no
 | Status | Meaning | Constructor |
 | --- | --- | --- |
 | OK | The thing looked at is healthy | `CheckResult::new` |
-| SKIP | The check does not apply on this host (no Hyprland, no pacman, no user session) | `CheckResult::new` |
+| SKIP | The check does not apply on this host (no Hyprland, no pacman, no user session), or it is retired and its ID kept (`hyprland-binds`) | `CheckResult::new` |
 | WARN | Something deserves attention but the system works | `CheckResult::problem` |
 | FAIL | Something is broken | `CheckResult::problem` |
 
 - `message` is one short line; `detail` is optional extra context, built with the bounded `Detail` accumulator or capped lists, and wrapped by the text renderer.
 - A tool that cannot be found is SKIP. A tool that times out is WARN. A tool that fails in an unexpected way is WARN with what is known, never "no problems found".
-- A scan that could not read its input (for example the root Hyprland config) must not report OK.
+- A scan that could not read its input (for example a Waybar include) must not report OK.
 - A path that did not answer in time is WARN (`unanswered_result`), never "not found" or SKIP.
 - Every distinct WARN/FAIL situation has its own explanation: what it means, the likely cause and what to look at, in one to three plain English sentences, ASCII only, with any risky action stated with its safety condition first.
 

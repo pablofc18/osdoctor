@@ -1,10 +1,10 @@
 {
   "status": "fail",
   "summary": {
-    "ok": 20,
+    "ok": 19,
     "warn": 1,
     "fail": 1,
-    "skip": 0
+    "skip": 1
   },
   "groups": [
     {
@@ -93,8 +93,9 @@
         },
         {
           "id": "pacnew-files",
-          "status": "ok",
-          "message": "No pending .pacnew/.pacsave files"
+          "status": "warn",
+          "message": "1 pending .pacnew/.pacsave file",
+          "detail": "/etc/pacman.conf.pacnew"
         },
         {
           "id": "last-system-upgrade",
@@ -123,9 +124,9 @@
         },
         {
           "id": "hyprland-binds",
-          "status": "warn",
-          "message": "1 Hyprland bind command not found",
-          "detail": "ghostty"
+          "status": "skip",
+          "message": "Hyprland Lua config: bind commands not checked",
+          "detail": "~/.config/hypr/hyprland.lua"
         },
         {
           "id": "waybar-scripts",

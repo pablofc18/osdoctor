@@ -18,19 +18,20 @@ Packages
   ✓ pacman database is unlocked
   ✓ pacman log exists
   ✓ No orphan packages
-  ✓ No pending .pacnew/.pacsave files
+  ! 1 pending .pacnew/.pacsave file
+      /etc/pacman.conf.pacnew
   ✓ Last full system upgrade 5 days ago
 
 Desktop
   ✓ Wayland session detected
   ✓ Hyprland socket detected
   ✓ No Hyprland config errors
-  ! 1 Hyprland bind command not found
-      ghostty
+  - Hyprland Lua config: bind commands not checked
+      ~/.config/hypr/hyprland.lua
   ✗ 1 Waybar script not found
       ~/.config/waybar/scripts/battery
   ✓ xdg-desktop-portal and its Hyprland backend are ready
 
 Summary
   Status: FAIL
-  Checks: 20 ok, 1 warning, 1 failure
+  Checks: 19 ok, 1 warning, 1 failure, 1 skipped

@@ -47,7 +47,7 @@ upgrade).
 .TP
 .B desktop
 Run only the desktop checks (Wayland session, Hyprland socket, Hyprland
-config errors, Hyprland bind commands, Waybar scripts, desktop portals).
+config errors, Waybar scripts, desktop portals).
 .TP
 .B checks
 List every check ID with its group and a one-line description, in report
@@ -250,8 +250,7 @@ absolute path; otherwise
 .B HOME
 Expands
 .B ~
-in configuration paths and commands; relative Hyprland exec commands resolve
-against it, as Hyprland runs them from the home directory.
+in configuration paths and commands.
 .TP
 .B NO_COLOR
 If set, disables colorized output. Color is also disabled automatically when
@@ -261,16 +260,10 @@ standard output is not a terminal.
 .I $XDG_CONFIG_HOME/osdoctor/config.toml
 Optional configuration file (see CONFIGURATION).
 .TP
-.I $XDG_CONFIG_HOME/hypr/hyprland.conf
-Parsed for \fBexec\fR bind commands, including any files pulled in with
-\fBsource =\fR (resolved recursively, relative to the including file).
-Hyprland \fB$variables\fR and environment variables are expanded, and the
-program each command runs (as \fBsh \-c\fR would, after any
-\fINAME\fR=\fIvalue\fR prefixes) must resolve to an executable. Commands that
-start with a shell builtin or operator are not checked. When
-.I $XDG_CONFIG_HOME/hypr/hyprland.lua
-exists, Hyprland loads it instead of hyprland.conf, so the check is skipped: Lua is a
-program and osdoctor never runs it.
+.I $XDG_CONFIG_HOME/hypr/hyprland.lua ", " $XDG_CONFIG_HOME/hypr/hyprland.conf
+Looked for, never read. The \fBhyprland\-binds\fR check is retired and reports
+SKIP: Hyprland 0.57 and newer read only hyprland.lua, a program osdoctor does
+not run, so bind commands are not checked. The check ID stays valid.
 .TP
 .I $XDG_CONFIG_HOME/waybar/config.jsonc ", " $XDG_CONFIG_HOME/waybar/config
 The programs of command fields (\fBexec\fR, \fBexec\-*\fR, \fBon\-*\fR) that

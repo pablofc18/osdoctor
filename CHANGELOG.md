@@ -11,13 +11,16 @@ Until 1.0, check IDs, the JSON schema and exit codes stay stable
 
 - Invisible and text-reordering Unicode characters are shown as `?` in the text
   report and escaped as `\uXXXX` in JSON.
+- `hyprland-binds` is retired and reports SKIP: programs run by Hyprland binds
+  are no longer checked. Hyprland 0.57 and newer read only `hyprland.lua`, which
+  osdoctor does not run, and on older versions the check could report OK without
+  having read every sourced file. The check ID stays valid. A scan whose only
+  warning was a missing bind command now exits 0.
 
 ### Fixed
 
 - A filesystem that stops answering no longer stalls a scan: every path access
   has a deadline, the scan has an overall limit, and the affected check warns.
-- Hyprland variable expansion has a size limit; a config that reaches it is
-  reported as not fully inspected.
 
 ## [0.2.2] - 2026-12-21
 

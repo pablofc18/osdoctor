@@ -16,10 +16,10 @@ The library exists so the integration tests under [`tests/`](../tests/) can call
 | [`checks/timesync.rs`](../src/checks/timesync.rs) | clock synchronization for the System group: the kernel's reading through `adjtimex(2)`, and only when the clock is not synchronized the time sync services through `systemctl show`; never systemd-timedated |
 | [`checks/services.rs`](../src/checks/services.rs) | failed system and user units through `systemctl`, and the PipeWire audio units through `systemctl --user show`; `services_sdbus.rs` is the optional sd-bus backend for the failed units |
 | [`checks/packages.rs`](../src/checks/packages.rs) | pacman lock, log, orphans, `.pacnew`/`.pacsave`, days since the last full upgrade from the end of `pacman.log`; `packages_alpm.rs` is the optional libalpm backend |
-| [`checks/desktop/`](../src/checks/desktop/) | `mod.rs`: Wayland, Hyprland socket and `hyprctl configerrors`; `hypr.rs`: exec binds through `source =` includes; `waybar.rs`: scripts in Waybar command fields; `portal.rs`: the portal units through `systemctl --user show`, never the portals themselves |
+| [`checks/desktop/`](../src/checks/desktop/) | `mod.rs`: Wayland, Hyprland socket and `hyprctl configerrors`; `hypr.rs`: the retired `hyprland-binds`, which judges no binds; `waybar.rs`: scripts in Waybar command fields; `portal.rs`: the portal units through `systemctl --user show`, never the portals themselves |
 | [`output/`](../src/output/) | `text.rs` and `json.rs` renderers, and the only functions that write to stdout and stderr |
 | [`util/exec.rs`](../src/util/exec.rs) | the one way to run a subprocess: no shell, stdin `/dev/null`, capture limit, deadline, process-group kill |
-| [`util/fs.rs`](../src/util/fs.rs) | access predicates, PATH lookup, `~` and XDG resolution, byte-bounded file reads, glob; every call that touches a path runs under a deadline |
+| [`util/fs.rs`](../src/util/fs.rs) | access predicates, PATH lookup, `~` and XDG resolution, byte-bounded file reads; every call that touches a path runs under a deadline |
 | [`util/shell.rs`](../src/util/shell.rs) | static inspection of `sh -c` strings: which program a command line would launch |
 | [`util/strings.rs`](../src/util/strings.rs) | JSON escaping, the filter `printable` for control and invisible characters, `$VAR` expansion, the bounded `Detail` accumulator, capped unique lists |
 
@@ -41,8 +41,8 @@ The library exists so the integration tests under [`tests/`](../tests/) can call
 - **`id` and `group` are `&'static str`**: they are always literals.
 - **Only [`output/`](../src/output/) writes to stdout or stderr.** `write_stdout` treats a closed pipe as success (`osdoctor scan | head -1`) and never panics; a check never prints.
 - **Tool responses go through `util::exec`** with fixed arguments, without a shell. The orphan worker executes the fixed pacman query inside the same read-only filesystem view used for libalpm.
-- **Diagnostic content reads are bounded.** Hyprland and Waybar config reads are capped at 1 MiB, include depth at 32, detail text at 1024 bytes, listed items at fixed caps. Hyprland variable expansion is capped at 64 KiB per value and 4 MiB per scan; reaching a cap stops that scan as incomplete.
-- **Every call that touches a path is bounded** (reads, `access`, `stat`, `statvfs`, `canonicalize`, directory listings, globs, `PATH` lookup): 5 seconds each and 60 seconds for the whole scan. A path or `PATH` entry that did not answer is not asked again. New checks use [`util/fs.rs`](../src/util/fs.rs), never `std::fs` or libc directly on a path. Reads run four at a time and other probes sixteen; a timed-out kernel operation retains its slot until it exits.
+- **Diagnostic content reads are bounded.** Waybar config reads are capped at 1 MiB, include depth at 32, a value built by variable expansion at 64 KiB, detail text at 1024 bytes, listed items at fixed caps.
+- **Every call that touches a path is bounded** (reads, `access`, `stat`, `statvfs`, directory listings, `PATH` lookup): 5 seconds each and 60 seconds for the whole scan. A path or `PATH` entry that did not answer is not asked again. New checks use [`util/fs.rs`](../src/util/fs.rs), never `std::fs` or libc directly on a path. Reads run four at a time and other probes sixteen; a timed-out kernel operation retains its slot until it exits.
 
 ## Backend seams
 
@@ -50,10 +50,9 @@ Failed-unit queries in services and orphan packages fetch data through a seam: a
 The CLI backend and the native backend therefore cannot drift in wording ([`backends.md`](backends.md)).
 The audio-stack, xdg-portal and time-sync checks have no seam: they read `systemctl show` directly in both builds.
 
-## Desktop scanners
+## Desktop scanner
 
-`hypr.rs` and `waybar.rs` reproduce how Hyprland and Waybar actually run commands, so a reported "missing" program is really missing:
+`waybar.rs` reproduces how Waybar actually runs commands, so a reported "missing" script is really missing:
 
-- Hyprland: `source =` includes resolve `~`, `$VAR`/`${VAR}`, Hyprland `$name = value` variables, paths relative to the including file, and globs, with cycle detection on canonical paths. An include that does not answer, or an expansion limit, makes the result "incomplete", never OK. Only `exec`/`execr` dispatchers are checked; the `d` flag (`bindd`) adds a description field before the dispatcher. Relative commands resolve against the home directory, Hyprland's working directory.
-- Waybar: reads `config.jsonc`, else `config`, decodes JSONC strings, and merges includes in first-defined order for each bar before checking local script command fields. Traversal stops at 32 include levels, 64 files or 4 MiB total, and detects repeated paths on the active chain; each file is limited to 1 MiB. An incomplete scan warns, or marks a missing-script failure incomplete. Shell substitutions and include glob patterns are not evaluated. Installed programs on PATH and URLs are ignored; commands are never executed.
-- Both use `util::shell::command_word`, which skips `NAME=value` prefixes and refuses to guess through shell builtins and syntax.
+- It reads `config.jsonc`, else `config`, decodes JSONC strings, and merges includes in first-defined order for each bar before checking local script command fields. Traversal stops at 32 include levels, 64 files or 4 MiB total, and detects repeated paths on the active chain; each file is limited to 1 MiB. An incomplete scan warns, or marks a missing-script failure incomplete. Shell substitutions and include glob patterns are not evaluated. Installed programs on PATH and URLs are ignored; commands are never executed.
+- Programs are found with `util::shell::command_word`, which skips `NAME=value` prefixes and refuses to guess through shell builtins and syntax.

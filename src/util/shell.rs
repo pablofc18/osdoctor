@@ -1,7 +1,7 @@
-//! Static inspection of `sh -c` command strings. Hyprland `exec` binds and
-//! Waybar `exec`/`on-*` fields are run through `/bin/sh -c`, so the program
-//! they launch is the first word after any `NAME=value` assignments, unless
-//! that word is shell syntax that cannot be resolved without running it.
+//! Static inspection of `sh -c` command strings. Waybar `exec`/`on-*` fields
+//! are run through `/bin/sh -c`, so the program they launch is the first word
+//! after any `NAME=value` assignments, unless that word is shell syntax that
+//! cannot be resolved without running it.
 
 /// Shell builtins and reserved words. A command starting with one of these
 /// is not checked against PATH: it runs inside the shell (cd, test, export),

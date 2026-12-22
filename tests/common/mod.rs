@@ -85,12 +85,13 @@ pub fn sample_results() -> Vec<CheckResult> {
         ),
         CheckResult::new("pacman-log", "Packages", Ok, "pacman log exists", ""),
         CheckResult::new("orphan-packages", "Packages", Ok, "No orphan packages", ""),
-        CheckResult::new(
+        CheckResult::problem(
             "pacnew-files",
             "Packages",
-            Ok,
-            "No pending .pacnew/.pacsave files",
-            "",
+            Warn,
+            "1 pending .pacnew/.pacsave file",
+            "/etc/pacman.conf.pacnew",
+            "Explanation.",
         ),
         CheckResult::new(
             "last-system-upgrade",
@@ -120,13 +121,12 @@ pub fn sample_results() -> Vec<CheckResult> {
             "No Hyprland config errors",
             "",
         ),
-        CheckResult::problem(
+        CheckResult::new(
             "hyprland-binds",
             "Desktop",
-            Warn,
-            "1 Hyprland bind command not found",
-            "ghostty",
-            "Explanation.",
+            Skip,
+            "Hyprland Lua config: bind commands not checked",
+            "~/.config/hypr/hyprland.lua",
         ),
         CheckResult::problem(
             "waybar-scripts",
