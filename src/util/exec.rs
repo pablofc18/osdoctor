@@ -1,5 +1,6 @@
 //! Deadline-bound subprocess capture without a shell or detached pipe readers.
 
+use crate::util::fs::{find_executable, scan_expired, within_scan, Lookup};
 use std::io::{self, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
@@ -8,6 +9,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const LOOKUP_TIMED_OUT: &str = "was not run, a PATH entry did not respond";
+pub(crate) const SCAN_TIMED_OUT: &str = "was not run, the scan reached its time limit";
 /// Combined raw bytes, before decoding either stream.
 pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 const EXIT_POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -20,6 +23,10 @@ pub enum Exit {
     TimedOut,
     OutputLimit,
     CaptureFailed,
+    /// Not started: a PATH entry did not answer while looking for the program.
+    LookupTimedOut,
+    /// Not started: the overall limit of the scan was already reached.
+    ScanTimedOut,
 }
 
 impl Exit {
@@ -27,6 +34,8 @@ impl Exit {
         match self {
             Self::OutputLimit => Some("output exceeded 1 MiB"),
             Self::CaptureFailed => Some("output could not be read"),
+            Self::LookupTimedOut => Some(LOOKUP_TIMED_OUT),
+            Self::ScanTimedOut => Some(SCAN_TIMED_OUT),
             _ => None,
         }
     }
@@ -54,7 +63,14 @@ pub fn run_capture(program: &str, args: &[&str]) -> Captured {
 }
 
 pub fn run_capture_timeout(program: &str, args: &[&str], timeout: Duration) -> Captured {
-    capture(Command::new(program).args(args), timeout)
+    // Spawning a bare name would search PATH in this thread, with no deadline.
+    let path = match find_executable(program, ".") {
+        Lookup::Found(path) => path,
+        _ if scan_expired() => return Captured::empty(Exit::ScanTimedOut),
+        Lookup::Unanswered => return Captured::empty(Exit::LookupTimedOut),
+        Lookup::Missing => return Captured::empty(Exit::SpawnFailed),
+    };
+    capture(Command::new(path).arg0(program).args(args), timeout)
 }
 
 pub(crate) fn capture(command: &mut Command, timeout: Duration) -> Captured {
@@ -67,7 +83,10 @@ pub(crate) fn capture_with_inherited_stdin(command: &mut Command, timeout: Durat
 }
 
 fn capture_with_stdin(command: &mut Command, timeout: Duration, stdin: Stdio) -> Captured {
-    let deadline = Instant::now() + timeout;
+    if scan_expired() {
+        return Captured::empty(Exit::ScanTimedOut);
+    }
+    let deadline = within_scan(Instant::now() + timeout);
     let Ok(mut child) = command
         .stdin(stdin)
         .stdout(Stdio::piped())
@@ -186,6 +205,23 @@ mod tests {
     use std::time::Instant;
 
     const SHORT: Duration = Duration::from_millis(200);
+
+    #[test]
+    fn a_tool_behind_a_dead_path_entry_is_not_spawned() {
+        // OSDO-74: spawning a bare name would search PATH with no deadline.
+        let _g = crate::ENV_MUTEX.lock().unwrap();
+        let dead = crate::unique_dir("dead_tool_entry");
+        crate::util::fs::remember_unanswered(dead.to_str().unwrap());
+        let saved = std::env::var_os("PATH");
+        std::env::set_var("PATH", &dead);
+        let ran = run_capture("sh", &["-c", "true"]);
+        match saved {
+            Some(v) => std::env::set_var("PATH", v),
+            None => std::env::remove_var("PATH"),
+        }
+        std::fs::remove_dir_all(dead).unwrap();
+        assert_eq!(ran.exit, Exit::LookupTimedOut);
+    }
 
     /// Whether `pid` is still running. A zombie counts as dead: an orphaned
     /// grandchild is reaped by init, and where init never reaps (a container

@@ -15,6 +15,14 @@ are useful on any systemd-based Arch install.
 .PP
 All checks are read-only: osdoctor never changes system state, and normal
 scans do not require root.
+.PP
+A file, directory or
+.B PATH
+entry that does not answer within 5 seconds is reported as a warning, and all
+waiting in one scan ends after 60 seconds. Invisible and text-reordering
+characters are printed as
+.B ?
+in the text report and escaped in JSON.
 .SH COMMANDS
 .TP
 .B scan

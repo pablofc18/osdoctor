@@ -49,12 +49,15 @@ often because the system is overloaded or a session daemon is stuck.";
 /// known and nothing is blamed). Files are only read: no portal is called,
 /// since a D-Bus call would start it.
 fn file_chooser_installed(dir: &str) -> Option<bool> {
-    let mut files: Vec<_> = std::fs::read_dir(dir)
-        .ok()?
-        .filter_map(Result::ok)
-        .filter(|e| e.file_name().to_string_lossy().ends_with(".portal"))
-        .take(MAX_PORTAL_FILES)
-        .collect();
+    let listed = dir.to_owned();
+    let mut files = crate::util::fs::probe(dir, move || {
+        Ok(std::fs::read_dir(listed)?
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".portal"))
+            .take(MAX_PORTAL_FILES)
+            .collect::<Vec<_>>())
+    })
+    .ok()?;
     files.sort_by_key(|e| e.file_name());
     Some(files.iter().any(|e| {
         let text = read_file(&e.path().to_string_lossy(), MAX_PORTAL_FILE_BYTES);

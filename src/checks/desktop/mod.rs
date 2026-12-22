@@ -106,7 +106,7 @@ login by systemd-logind and is often lost under sudo or in a stripped environmen
         return;
     }
     let path = format!("{xdg}/hypr/{sig}/.socket.sock");
-    match std::fs::metadata(&path) {
+    match crate::util::fs::metadata(&path) {
         Ok(metadata) if metadata.file_type().is_socket() => results.push(CheckResult::new(
             "hyprland-socket", GROUP, CheckStatus::Ok, "Hyprland socket detected", "",
         )),

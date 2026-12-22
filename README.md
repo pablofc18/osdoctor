@@ -401,6 +401,13 @@ hand-written FFI modules (`src/checks/services_sdbus.rs`,
   Hyprland session, no pacman, no systemd user bus).
 - Commands are run with fixed, hard-coded argument lists - no user-controlled
   input is ever passed to a shell.
+- **Bounded.** A file, directory or `PATH` entry that does not answer within 5
+  seconds (a dead network or FUSE mount) is reported as WARN, and all waiting in
+  one scan ends after 60 seconds. Hyprland variable expansion has a size limit.
+- **No hidden text.** Control characters and invisible or text-reordering
+  Unicode characters are shown as `?` in the text report and as `\uXXXX` escapes
+  in JSON, where they parse to the same text (some check details already hold
+  `?` instead). Accents and emoji are unchanged.
 
 ---
 

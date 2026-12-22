@@ -9,7 +9,7 @@
 use crate::config::{Config, Thresholds};
 use crate::model::{CheckResult, CheckStatus};
 use crate::util::exec::{capture, Captured, Exit, DEFAULT_TIMEOUT};
-use crate::util::fs::{file_exists, file_readable, is_executable_in_path, read_tail};
+use crate::util::fs::{file_exists, file_readable, is_executable_in_path, probe, read_tail};
 use crate::util::strings::{printable, Detail};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -365,7 +365,10 @@ fn check_lock(results: &mut Vec<CheckResult>) {
         results.push(pacman_missing("pacman-lock"));
         return;
     }
-    results.push(lock_result(file_exists("/var/lib/pacman/db.lck")));
+    results.push(match file_exists("/var/lib/pacman/db.lck") {
+        Ok(locked) => lock_result(locked),
+        Err(_) => super::unanswered_result("pacman-lock", GROUP, "pacman lock"),
+    });
 }
 
 /// The row of a pacman check on a host without pacman: the check does not
@@ -403,7 +406,10 @@ fn check_log(results: &mut Vec<CheckResult>) {
         results.push(pacman_missing("pacman-log"));
         return;
     }
-    results.push(log_result(file_readable("/var/log/pacman.log")));
+    results.push(match file_readable(PACMAN_LOG) {
+        Ok(readable) => log_result(readable),
+        Err(_) => super::unanswered_result("pacman-log", GROUP, "pacman log"),
+    });
 }
 
 /// The pacman-log row for whether /var/log/pacman.log is readable.
@@ -431,10 +437,13 @@ permission, or whether LogFile in /etc/pacman.conf points somewhere else.",
 }
 
 fn check_pacnew(results: &mut Vec<CheckResult>) {
-    results.push(pacnew_result(
-        is_executable_in_path("pacman"),
-        Path::new(PACNEW_ROOT),
-    ));
+    let pacman = is_executable_in_path("pacman");
+    let walk = probe(PACNEW_ROOT, move || {
+        Ok(pacnew_result(pacman, Path::new(PACNEW_ROOT)))
+    });
+    results.push(walk.unwrap_or_else(|_| {
+        super::unanswered_result("pacnew-files", GROUP, "for .pacnew/.pacsave files")
+    }));
 }
 
 /// Every `*.pacnew` / `*.pacsave` file under `root`, sorted, or None when
@@ -640,6 +649,15 @@ fn check_last_upgrade(results: &mut Vec<CheckResult>, t: &Thresholds) {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
     let log = read_tail(PACMAN_LOG, UPGRADE_LOG_TAIL);
+    // A read that timed out leaves the path remembered, so this asks nothing.
+    if log.is_none() && file_readable(PACMAN_LOG).is_err() {
+        results.push(super::unanswered_result(
+            "last-system-upgrade",
+            GROUP,
+            "the last system upgrade",
+        ));
+        return;
+    }
     results.push(last_upgrade_result(
         is_executable_in_path("pacman"),
         log.as_deref(),

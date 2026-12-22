@@ -128,7 +128,7 @@ fn unsynced_result(systemctl: Option<(Exit, &str)>) -> CheckResult {
         }
         Exit::SpawnFailed => return unknown("systemctl could not be started".to_string()),
         Exit::Signaled => return unknown("systemctl was terminated".to_string()),
-        Exit::OutputLimit | Exit::CaptureFailed => {
+        Exit::OutputLimit | Exit::CaptureFailed | Exit::LookupTimedOut | Exit::ScanTimedOut => {
             return unknown(format!("systemctl {}", exit.incomplete_output().unwrap()));
         }
     }

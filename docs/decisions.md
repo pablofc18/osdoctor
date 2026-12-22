@@ -40,6 +40,14 @@ Each backend falls back to the CLI tool at runtime on a hard error ([`backends.m
 
 Subprocess capture uses one five-second deadline (`DEFAULT_TIMEOUT`) and a combined 1 MiB cap for the two output pipes. Capture errors, timeouts and excess output discard both streams and stop the process group. A check warns rather than treating an incomplete tool response as valid.
 
+## Filesystem deadlines
+
+A network or FUSE mount that stops answering blocks any call that touches it, not only reads. Each such call runs on a worker thread with a five-second deadline, the path is remembered so it costs that once, and one 60-second limit covers the whole scan. The deadline cannot free a thread the kernel holds in uninterruptible sleep; a supervising process for every scan was not judged worth that case.
+
+## Invisible characters in reports
+
+Control characters and invisible or text-reordering characters never reach a report unmarked, so what a person reads or pastes is what the data holds. Variation selectors stay. A zero width joiner stays only between two pictographs, and tag characters only in the flags of England, Scotland and Wales; anywhere else they are hidden text. The zero width non-joiner is marked, although some scripts write with it.
+
 ## Read-only package queries
 
 Both orphan backends run in the same Bubblewrap worker. A read-only filesystem view protects the database without depending on the write behavior of a particular version of the package tools. If that view cannot be established, the query is not run.

@@ -16,6 +16,8 @@ const GROUP: &str = "Desktop";
 const CONFIG_MAX_BYTES: usize = 1 << 20;
 const SET_CAP: usize = 64;
 const DETAIL_CAP: usize = 1024;
+/// Longest text an environment variable may expand a path to.
+const EXPANSION_MAX_BYTES: usize = 64 << 10;
 
 /// Whether a (variable-expanded) program path points at a user's own script
 /// rather than an installed program found on PATH.
@@ -133,26 +135,34 @@ fn command_values(content: &str) -> Vec<String> {
     out
 }
 
+/// False when a script could not be checked.
 fn scan_commands(
     commands: &[String],
     config_dir: &str,
     missing: &mut Vec<String>,
     checked: &mut i32,
-) {
+) -> bool {
+    let mut complete = true;
     for cmd in commands {
         // sh -c expands environment variables before running the program.
         let Some(prog) = command_word(cmd) else {
             continue;
         };
-        let expanded = expand_env_vars(prog);
+        let Some(expanded) = expand_env_vars(prog, EXPANSION_MAX_BYTES) else {
+            complete = false;
+            continue;
+        };
         if expanded.contains(['$', '`']) || !looks_like_local_script(&expanded) {
             continue; // command substitution, or not a local script
         }
         *checked += 1;
-        if !file_exists(&resolve_script(&expanded, config_dir)) {
-            push_unique_capped(missing, prog, SET_CAP);
+        match file_exists(&resolve_script(&expanded, config_dir)) {
+            Ok(true) => {}
+            Ok(false) => push_unique_capped(missing, prog, SET_CAP),
+            Err(_) => complete = false,
         }
     }
+    complete
 }
 
 const INCLUDE_MAX_FILES: usize = 64;
@@ -252,7 +262,11 @@ impl Traversal {
                 break;
             }
             self.references += 1;
-            let expanded = expand_env_vars(&expand_home_path(&path));
+            let Some(expanded) = expand_env_vars(&expand_home_path(&path), EXPANSION_MAX_BYTES)
+            else {
+                self.incomplete = true;
+                continue;
+            };
             if expanded.contains(['$', '`', '*', '?', '[']) {
                 self.incomplete = true;
                 continue;
@@ -269,9 +283,12 @@ impl Traversal {
                 }
                 candidates.push(join_path("/etc/xdg/waybar", &expanded));
             }
-            let resolved = candidates
-                .into_iter()
-                .find(|candidate| file_exists(candidate));
+            let resolved = candidates.into_iter().find(|candidate| {
+                file_exists(candidate).unwrap_or_else(|_| {
+                    self.incomplete = true;
+                    false
+                })
+            });
             let Some(resolved) = resolved else {
                 self.incomplete = true;
                 continue;
@@ -309,7 +326,7 @@ fn incomplete_row() -> CheckResult {
     CheckResult::problem(
         "waybar-scripts", GROUP, CheckStatus::Warn,
         "Could not fully inspect Waybar config", "",
-        "The Waybar configuration or an included file could not be fully inspected. Check its syntax, include paths and recursion limits before relying on this result.",
+        "The Waybar configuration or an included file could not be fully inspected. Check its syntax, include paths, recursion limits and that the file systems they point to respond before relying on this result.",
     )
 }
 
@@ -317,9 +334,17 @@ pub fn check_scripts(results: &mut Vec<CheckResult>) {
     let dir = join_path(&config_home(), "waybar");
     let jsonc = join_path(&dir, "config.jsonc");
     let plain = join_path(&dir, "config");
-    let cfg = if file_exists(&jsonc) {
+    let (Ok(has_jsonc), Ok(has_plain)) = (file_exists(&jsonc), file_exists(&plain)) else {
+        results.push(super::super::unanswered_result(
+            "waybar-scripts",
+            GROUP,
+            "Waybar config",
+        ));
+        return;
+    };
+    let cfg = if has_jsonc {
         jsonc
-    } else if file_exists(&plain) {
+    } else if has_plain {
         plain
     } else {
         results.push(CheckResult::new(
@@ -347,7 +372,7 @@ pub fn check_scripts(results: &mut Vec<CheckResult>) {
     collect_commands(&value, &mut commands);
     let mut missing: Vec<String> = Vec::new();
     let mut checked = 0;
-    scan_commands(&commands, &dir, &mut missing, &mut checked);
+    traversal.incomplete |= !scan_commands(&commands, &dir, &mut missing, &mut checked);
 
     if missing.is_empty() && traversal.incomplete {
         results.push(incomplete_row());
@@ -424,6 +449,34 @@ mod tests {
             &mut checked,
         );
         (missing, checked)
+    }
+
+    #[test]
+    fn a_script_that_does_not_answer_is_not_ok() {
+        // OSDO-74: a scan never hangs, and what it could not check is a WARN.
+        let _g = crate::ENV_MUTEX.lock().unwrap();
+        let dir = unique_dir("waybar_unanswered");
+        std::fs::create_dir_all(dir.join("waybar")).unwrap();
+        let script = dir.join("scripts/slow.sh");
+        let script = script.to_str().unwrap();
+        std::fs::write(
+            dir.join("waybar/config"),
+            format!(r#"{{"custom/a": {{"exec": "{script}"}}}}"#),
+        )
+        .unwrap();
+        crate::util::fs::remember_unanswered(script);
+        let saved = std::env::var_os("XDG_CONFIG_HOME");
+        std::env::set_var("XDG_CONFIG_HOME", &dir);
+        let mut r = Vec::new();
+        check_scripts(&mut r);
+        match saved {
+            Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+            None => std::env::remove_var("XDG_CONFIG_HOME"),
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].status, CheckStatus::Warn);
+        assert_eq!(r[0].message, "Could not fully inspect Waybar config");
     }
 
     #[test]

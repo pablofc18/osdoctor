@@ -6,12 +6,13 @@
 
 use crate::model::{CheckResult, CheckStatus};
 use crate::util::fs::{
-    config_home, display_path, expand_home_path, file_exists, glob_paths, is_executable_from,
-    join_path, read_file,
+    canonicalize, config_home, display_path, expand_home_path, file_exists, find_executable,
+    glob_paths, join_path, read_text, scan_expired, Lookup,
 };
 use crate::util::shell::command_word;
 use crate::util::strings::{expand_env_vars, push_unique_capped, Detail};
 use std::collections::HashMap;
+use std::io::ErrorKind;
 use std::path::Path;
 
 const GROUP: &str = "Desktop";
@@ -20,6 +21,12 @@ const VISITED_CAP: usize = 256;
 const SET_CAP: usize = 64;
 const DETAIL_CAP: usize = 1024;
 const CONFIG_MAX_BYTES: usize = 1 << 20;
+/// Longest text a variable substitution may build: variables that reference
+/// each other can double on every line.
+const EXPANSION_MAX_BYTES: usize = 64 << 10;
+/// Bytes one scan may spend on variables: every definition stored plus what
+/// substitutions add to lines.
+const EXPANSION_BUDGET: usize = 4 << 20;
 
 #[derive(Default)]
 pub struct BindScan {
@@ -28,6 +35,12 @@ pub struct BindScan {
     /// Whether the root config itself could be read. False means the scan saw
     /// nothing, which must not be reported as "all binds resolved".
     pub root_read: bool,
+    /// Something was not inspected, so "nothing missing" proves nothing.
+    pub incomplete: bool,
+    /// A limit was reached: the rest of the config is not read, because later
+    /// lines may depend on a variable that was not built.
+    stopped: bool,
+    expanded_bytes: usize,
     /// Memoized PATH-resolution results, so a command bound many times only
     /// walks PATH once.
     resolved: HashMap<String, bool>,
@@ -43,20 +56,43 @@ impl BindScan {
         push_unique_capped(&mut self.missing, value, SET_CAP);
     }
 
+    fn stop(&mut self) {
+        self.stopped = true;
+        self.incomplete = true;
+    }
+
+    /// Count `bytes` against the scan's expansion budget.
+    fn spend(&mut self, bytes: usize) -> bool {
+        self.expanded_bytes = self.expanded_bytes.saturating_add(bytes);
+        if self.expanded_bytes > EXPANSION_BUDGET {
+            self.stop();
+        }
+        !self.stopped
+    }
+
     /// Whether `tok` resolves to an executable, caching the answer per token.
+    /// An unanswered lookup is not reported as missing.
     fn resolves(&mut self, tok: &str) -> bool {
         if let Some(&known) = self.resolved.get(tok) {
             return known;
         }
-        let ok = is_executable_from(&expand_home_path(tok), &self.home);
+        let ok = match find_executable(&expand_home_path(tok), &self.home) {
+            Lookup::Found(_) => true,
+            Lookup::Missing => false,
+            Lookup::Unanswered => {
+                self.incomplete = true;
+                true
+            }
+        };
         self.resolved.insert(tok.to_string(), ok);
         ok
     }
 
     /// Replace each `$name` that is a defined Hyprland variable with its value
     /// (the longest identifier after '$' is the name). Anything else, such as
-    /// environment variables, is left for the shell-style expansion.
-    fn expand_vars(&self, input: &str) -> String {
+    /// environment variables, is left for the shell-style expansion. None when
+    /// a value would take the result past the size limit.
+    fn expand_vars(&self, input: &str) -> Option<String> {
         let mut out = String::with_capacity(input.len());
         let mut rest = input;
         while let Some(i) = rest.find('$') {
@@ -66,13 +102,32 @@ impl BindScan {
                 .find(|c: char| !(c == '_' || c.is_ascii_alphanumeric()))
                 .unwrap_or(after.len());
             match self.vars.get(&after[..len]) {
-                Some(value) if len > 0 => out.push_str(value),
+                Some(value) if len > 0 => {
+                    if out.len() + value.len() > EXPANSION_MAX_BYTES {
+                        return None;
+                    }
+                    out.push_str(value);
+                }
                 _ => out.push_str(&rest[i..i + 1 + len]),
             }
             rest = &after[len..];
         }
         out.push_str(rest);
-        out
+        Some(out)
+    }
+
+    /// Hyprland variables, then environment variables, within the limits.
+    /// None stops the scan.
+    fn expand(&mut self, input: &str) -> Option<String> {
+        let out = self
+            .expand_vars(input)
+            .and_then(|s| expand_env_vars(&s, EXPANSION_MAX_BYTES));
+        let Some(out) = out else {
+            self.stop();
+            return None;
+        };
+        self.spend(out.len().saturating_sub(input.len()))
+            .then_some(out)
     }
 
     /// Record a `$name = value` definition. Returns false if `line` is not one.
@@ -87,8 +142,14 @@ impl BindScan {
         if name.is_empty() || !name.chars().all(|c| c == '_' || c.is_ascii_alphanumeric()) {
             return false;
         }
-        let value = self.expand_vars(value.trim());
-        self.vars.insert(name.to_string(), value);
+        match self.expand_vars(value.trim()) {
+            Some(value) => {
+                if self.spend(name.len() + value.len()) {
+                    self.vars.insert(name.to_string(), value);
+                }
+            }
+            None => self.stop(),
+        }
         true
     }
 }
@@ -174,7 +235,9 @@ fn process_bind_line(line: &str, scan: &mut BindScan) {
     }
     // Hyprland substitutes its $variables, then runs the result via sh -c,
     // which expands environment variables and finds the program word.
-    let cmd = expand_env_vars(&scan.expand_vars(args));
+    let Some(cmd) = scan.expand(args) else {
+        return;
+    };
     let tok = match command_word(&cmd) {
         Some(t) => t.to_string(),
         None => return,
@@ -195,7 +258,9 @@ fn scan_source(
     visited: &mut Vec<String>,
     depth: i32,
 ) {
-    let expanded = expand_env_vars(&scan.expand_vars(value));
+    let Some(expanded) = scan.expand(value) else {
+        return;
+    };
     let pattern = if expanded.starts_with('~') {
         expand_home_path(&expanded)
     } else if expanded.starts_with('/') {
@@ -203,7 +268,14 @@ fn scan_source(
     } else {
         join_path(base_dir, &expanded)
     };
-    for path in glob_paths(&pattern) {
+    let Ok(paths) = glob_paths(&pattern) else {
+        scan.incomplete = true;
+        return;
+    };
+    for path in paths {
+        if scan.stopped || visited.len() >= VISITED_CAP {
+            break;
+        }
         scan_config_file(&path, scan, visited, depth + 1);
     }
 }
@@ -212,9 +284,13 @@ fn scan_config_file(path: &str, scan: &mut BindScan, visited: &mut Vec<String>, 
     if depth > MAX_INCLUDE_DEPTH {
         return;
     }
-    let canon = match std::fs::canonicalize(path) {
+    let canon = match canonicalize(path) {
         Ok(c) => c,
-        Err(_) => return, // missing / unreadable include - skip silently
+        Err(e) => {
+            // A missing or unreadable include is skipped silently.
+            scan.incomplete |= e.kind() == ErrorKind::TimedOut;
+            return;
+        }
     };
     let canon_str = canon.to_string_lossy().into_owned();
     if visited.iter().any(|v| v == &canon_str) || visited.len() >= VISITED_CAP {
@@ -222,9 +298,12 @@ fn scan_config_file(path: &str, scan: &mut BindScan, visited: &mut Vec<String>, 
     }
     visited.push(canon_str.clone());
 
-    let content = match read_file(&canon_str, CONFIG_MAX_BYTES) {
-        Some(c) => c,
-        None => return,
+    let content = match read_text(&canon_str, CONFIG_MAX_BYTES) {
+        Ok(c) => c,
+        Err(e) => {
+            scan.incomplete |= e.kind() == ErrorKind::TimedOut;
+            return;
+        }
     };
     if depth == 0 {
         scan.root_read = true;
@@ -239,6 +318,13 @@ fn scan_config_file(path: &str, scan: &mut BindScan, visited: &mut Vec<String>, 
         .unwrap_or_else(|| ".".to_string());
 
     for raw in content.lines() {
+        // Lines cost time even when every path answers.
+        if scan_expired() {
+            scan.stop();
+        }
+        if scan.stopped {
+            return;
+        }
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -268,7 +354,16 @@ pub fn check_binds(results: &mut Vec<CheckResult>) {
     // Hyprland 0.55+ loads hyprland.lua when it exists and hyprland.conf only
     // otherwise, so a .conf next to a .lua is a file Hyprland ignores.
     let lua = join_path(&config_home(), "hypr/hyprland.lua");
-    if file_exists(&lua) {
+    let cfg = join_path(&config_home(), "hypr/hyprland.conf");
+    let (Ok(has_lua), Ok(has_conf)) = (file_exists(&lua), file_exists(&cfg)) else {
+        results.push(super::super::unanswered_result(
+            "hyprland-binds",
+            GROUP,
+            "Hyprland config",
+        ));
+        return;
+    };
+    if has_lua {
         results.push(CheckResult::new(
             "hyprland-binds",
             GROUP,
@@ -278,8 +373,7 @@ pub fn check_binds(results: &mut Vec<CheckResult>) {
         ));
         return;
     }
-    let cfg = join_path(&config_home(), "hypr/hyprland.conf");
-    if !file_exists(&cfg) {
+    if !has_conf {
         results.push(CheckResult::new(
             "hyprland-binds",
             GROUP,
@@ -290,13 +384,24 @@ pub fn check_binds(results: &mut Vec<CheckResult>) {
         return;
     }
     let scan = scan_binds(&cfg);
-    if !scan.root_read {
+    if !scan.root_read && !scan.incomplete {
         results.push(CheckResult::new(
             "hyprland-binds",
             GROUP,
             CheckStatus::Skip,
             "Could not read Hyprland config",
             display_path(&cfg),
+        ));
+        return;
+    }
+    if scan.missing.is_empty() && scan.incomplete {
+        results.push(CheckResult::problem(
+            "hyprland-binds",
+            GROUP,
+            CheckStatus::Warn,
+            "Could not fully inspect Hyprland config",
+            "",
+            EXPLAIN_INCOMPLETE,
         ));
         return;
     }
@@ -310,8 +415,22 @@ pub fn check_binds(results: &mut Vec<CheckResult>) {
         ));
         return;
     }
-    results.push(missing_binds_row(&scan.missing));
+    let mut row = missing_binds_row(&scan.missing);
+    if scan.incomplete {
+        row.message.push_str(" (scan incomplete)");
+        row.explain = EXPLAIN_MISSING_INCOMPLETE;
+    }
+    results.push(row);
 }
+
+const EXPLAIN_INCOMPLETE: &str = "Part of the Hyprland config was not inspected, so missing \
+programs may go unnoticed. A file or PATH entry did not respond in time, or variables expand \
+past the size osdoctor accepts, for example because they reference each other repeatedly. \
+Check the sourced files, the variable definitions and the mounts behind them.";
+const EXPLAIN_MISSING_INCOMPLETE: &str = "Key bindings in your Hyprland config run programs that \
+were not found, and part of the config could not be inspected. Check that each program is \
+installed and spelled correctly, then the sourced files, the variable definitions and the \
+mounts behind them.";
 
 /// The single WARN row for every bind command that was not found; the names
 /// go in the detail, in the order the scan met them.
@@ -763,6 +882,77 @@ mod tests {
         assert!(has_missing(&scan, "osd_bogus_bindde"));
         assert!(!has_missing(&scan, "sh"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Run the check on a root config holding `body`, after `prepare` saw its
+    /// directory.
+    fn check_in(body: &str, prepare: impl FnOnce(&std::path::Path)) -> CheckResult {
+        let _g = crate::ENV_MUTEX.lock().unwrap();
+        let dir = unique_dir("binds_check");
+        std::fs::create_dir_all(dir.join("hypr")).unwrap();
+        write(&dir.join("hypr/hyprland.conf"), body);
+        prepare(&dir.join("hypr"));
+        let saved = std::env::var_os("XDG_CONFIG_HOME");
+        std::env::set_var("XDG_CONFIG_HOME", &dir);
+        let mut r = Vec::new();
+        check_binds(&mut r);
+        match saved {
+            Some(v) => std::env::set_var("XDG_CONFIG_HOME", v),
+            None => std::env::remove_var("XDG_CONFIG_HOME"),
+        }
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(r.len(), 1);
+        r.remove(0)
+    }
+
+    #[test]
+    fn an_include_that_does_not_answer_is_not_ok() {
+        // OSDO-74: a scan never hangs, and what it could not read is a WARN.
+        let r = check_in("source = slow.conf\n", |hypr| {
+            let slow = hypr.join("slow.conf");
+            write(&slow, "bind = SUPER, A, exec, sh\n");
+            crate::util::fs::remember_unanswered(slow.to_str().unwrap());
+        });
+        assert_eq!(r.status, CheckStatus::Warn);
+        assert_eq!(r.message, "Could not fully inspect Hyprland config");
+        assert!(!r.explain.is_empty());
+    }
+
+    #[test]
+    fn doubling_variables_stop_at_the_expansion_limit() {
+        // OSDO-74: variable expansion has a size limit. 40 doublings of ten
+        // bytes would be 10 TiB without one.
+        let mut body = String::from("bind = SUPER, A, exec, osd_bogus_before\n$a0 = xxxxxxxxxx\n");
+        for i in 1..=40 {
+            body.push_str(&format!("$a{i} = $a{}$a{}\n", i - 1, i - 1));
+        }
+        let r = check_in(&body, |_| {});
+        assert_eq!(r.status, CheckStatus::Warn);
+        assert_eq!(
+            r.message,
+            "1 Hyprland bind command not found (scan incomplete)"
+        );
+        assert_eq!(r.detail, "osd_bogus_before");
+    }
+
+    #[test]
+    fn one_line_cannot_build_an_oversized_value() {
+        // OSDO-74: the limit applies while the text is built, so one line of
+        // many references never allocates their total.
+        let mut scan = BindScan::default();
+        assert!(scan.define_var(&format!("$big = {}", "x".repeat(40_000))));
+        assert_eq!(scan.expand_vars("$big").map(|s| s.len()), Some(40_000));
+        assert_eq!(scan.expand_vars("$big $big"), None);
+    }
+
+    #[test]
+    fn many_expansions_share_one_budget() {
+        // OSDO-74: each line is under the per-value limit, all of them are not.
+        let mut body = format!("$big = {}\n", "x".repeat(60_000));
+        body.push_str(&"bind = SUPER, A, exec, sh $big\n".repeat(100));
+        let r = check_in(&body, |_| {});
+        assert_eq!(r.status, CheckStatus::Warn);
+        assert_eq!(r.message, "Could not fully inspect Hyprland config");
     }
 
     #[test]
