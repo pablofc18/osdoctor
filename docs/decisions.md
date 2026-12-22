@@ -17,6 +17,13 @@ The final C state is the `c-final` tag; it is not maintained and receives no fix
 - No subprocess crate (`wait-timeout`, `duct`) and no async runtime: none of them kills a whole process group, so `killpg` would be hand-written anyway, and the subprocess layer is the most security-sensitive point of the tool.
 - A new crate needs a need std and the existing crates cannot meet, and is discussed before it is added.
 
+## CI inputs and known vulnerabilities
+
+- Actions are pinned to a full commit SHA, with the version in a comment, because the owner of an action can move its tags. Dependabot proposes the new SHA.
+- The `archlinux:latest` containers stay unpinned on purpose: they test against what Arch ships today.
+- The advisory check is `cargo audit` rather than `cargo deny`: it needs no policy file, and osdoctor has no use for license or ban rules. It comes from the Arch repositories, so CI trusts no extra third-party action.
+- The advisory job is not a required check: an advisory published overnight must not block an unrelated merge. Dependabot alerts report advisories between CI runs.
+
 ## Optional native backends
 
 `libsystemd` (sd-bus) and `libalpm` are opt-in cargo features with hand-written FFI, not crates such as `zbus` or `alpm-rs`.

@@ -242,6 +242,7 @@ mod tests {
 
     #[test]
     fn spawn_failure_yields_spawn_failed() {
+        let _g = crate::ENV_MUTEX.lock().unwrap();
         let c = run_capture("osdoctor_not_a_real_program_xyz", &[]);
         assert_eq!(c.stdout, "");
         assert_eq!(c.exit, Exit::SpawnFailed);
@@ -249,6 +250,7 @@ mod tests {
 
     #[test]
     fn captures_stdout_stderr_and_code() {
+        let _g = crate::ENV_MUTEX.lock().unwrap();
         let c = run_capture("sh", &["-c", "echo out; echo err >&2; exit 3"]);
         assert_eq!(c.stdout, "out\n");
         assert_eq!(c.stderr, "err\n");
@@ -257,12 +259,14 @@ mod tests {
 
     #[test]
     fn killed_by_signal_is_signaled() {
+        let _g = crate::ENV_MUTEX.lock().unwrap();
         let c = run_capture("sh", &["-c", "kill -9 $$"]);
         assert_eq!(c.exit, Exit::Signaled);
     }
 
     #[test]
     fn stdin_is_not_inherited() {
+        let _g = crate::ENV_MUTEX.lock().unwrap();
         // `cat` would block forever on an inherited terminal; with a null
         // stdin it sees EOF at once.
         let c = run_capture_timeout("cat", &[], SHORT * 10);
@@ -271,6 +275,7 @@ mod tests {
 
     #[test]
     fn hung_child_times_out_and_is_reaped() {
+        let _g = crate::ENV_MUTEX.lock().unwrap();
         let dir = crate::unique_dir("exec_timeout");
         let pidfile = dir.join("pid");
         let script = format!("echo $$ > {}; exec sleep 5", pidfile.display());
@@ -293,6 +298,7 @@ mod tests {
 
     #[test]
     fn grandchild_holding_the_pipe_is_killed_too() {
+        let _g = crate::ENV_MUTEX.lock().unwrap();
         let dir = crate::unique_dir("exec_grandchild");
         let pidfile = dir.join("pid");
         // The background sleep inherits stdout/stderr and outlives sh unless
@@ -322,6 +328,7 @@ mod tests {
 
     #[test]
     fn capture_limits_combined_output_without_returning_partial_records() {
+        let _g = crate::ENV_MUTEX.lock().unwrap();
         // The hardening request caps both pipes together, not each one separately.
         let dir = crate::unique_dir("capture_cap");
         let log = dir.join("configerrors");
@@ -354,6 +361,7 @@ mod tests {
 
     #[test]
     fn output_larger_than_a_pipe_buffer_does_not_deadlock() {
+        let _g = crate::ENV_MUTEX.lock().unwrap();
         let c = run_capture_timeout("head", &["-c", "300000", "/dev/zero"], SHORT * 25);
         assert_eq!(c.exit, Exit::Code(0));
         assert_eq!(c.stdout.len(), 300000);

@@ -7,8 +7,14 @@ Until 1.0, check IDs, the JSON schema and exit codes stay stable
 
 ## [Unreleased]
 
+### Added
+
+- CI fails when a crate in `Cargo.lock` has a known vulnerability, and
+  Dependabot proposes updates every week.
+
 ### Changed
 
+- Release tags (`v*`) can no longer be moved or deleted.
 - Invisible and text-reordering Unicode characters are shown as `?` in the text
   report and escaped as `\uXXXX` in JSON.
 - `waybar-scripts` also reads `~/.config/waybar`, `~/waybar` and

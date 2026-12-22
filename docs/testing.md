@@ -25,8 +25,13 @@ The feature build needs libsystemd and libalpm installed, which every Arch syste
 | `build-alpm` | `archlinux:latest` container | the `libalpm` feature lints, builds, links libalpm and passes the tests |
 | `build-combined` | `archlinux:latest` container | both features together, as [`packaging/PKGBUILD`](../packaging/PKGBUILD) builds them: lints, builds, links libsystemd and libalpm, passes the tests and runs the smoke run |
 | `build-msrv` | `archlinux:latest` container, Rust 1.85.0 | the declared `rust-version`: the default build and the both-features build compile with `cargo +1.85.0 build --locked` |
+| `advisories` | `archlinux:latest` container | no crate in `Cargo.lock` has a known vulnerability in the RustSec database (`cargo audit`); yanked and unmaintained crates only print a warning |
 
 The default and combined jobs also validate actual release-binary reports and check listings against the version 1 JSON Schemas. Generated selections check registry membership, one row per selected check, group and key order, totals, severity, optional fields, strict exit codes and empty-scan exit 3. The other smoke runs only check that `scan` runs and produces valid JSON.
+
+The `advisories` job can start failing without a commit here, when an advisory is published. Update the crate with `cargo update -p <crate>`. When no fixed version exists and the maintainer decides the advisory does not affect osdoctor, list its ID under `[advisories] ignore` in `.cargo/audit.toml`, with the reason in a comment. To run the check locally, install the `cargo-audit` package and run `cargo audit`.
+
+[`.github/dependabot.yml`](../.github/dependabot.yml) proposes updates of the crates and the actions every week, one pull request each. [`decisions.md`](decisions.md) says why the actions are pinned and the containers are not.
 
 ## Where tests live
 

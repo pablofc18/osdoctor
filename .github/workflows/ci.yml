@@ -13,7 +13,7 @@ jobs:
   build-and-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust (stable)
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
@@ -51,7 +51,7 @@ jobs:
     name: Build with sd-bus backend
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust (stable) and libsystemd
         run: |
@@ -88,7 +88,7 @@ jobs:
       - name: Install toolchain
         run: pacman -Syu --noconfirm git base-devel rust python
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Clippy (libalpm)
         run: cargo clippy --all-targets --features libalpm -- -D warnings
@@ -120,7 +120,7 @@ jobs:
       - name: Install toolchain and libraries
         run: pacman -Syu --noconfirm git base-devel rust python python-jsonschema systemd-libs pacman
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Clippy (libsystemd,libalpm)
         run: cargo clippy --all-targets --features libsystemd,libalpm -- -D warnings
@@ -159,10 +159,25 @@ jobs:
       - name: Install Rust 1.85.0
         run: rustup toolchain install 1.85.0 --profile minimal
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build (default features, Rust 1.85.0)
         run: cargo +1.85.0 build --locked
 
       - name: Build (libsystemd,libalpm, Rust 1.85.0)
         run: cargo +1.85.0 build --locked --features libsystemd,libalpm
+
+  # Fails when a crate in Cargo.lock has a known vulnerability. Yanked and
+  # unmaintained crates only print a warning.
+  advisories:
+    name: Check Cargo.lock for known vulnerabilities
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install cargo-audit
+        run: pacman -Syu --noconfirm git cargo-audit
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check against the RustSec advisory database
+        run: cargo audit

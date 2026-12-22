@@ -5,6 +5,7 @@
 - The version lives only in [`Cargo.toml`](../Cargo.toml); `model::VERSION` reads it at build time, so `osdoctor version` cannot drift.
 - The man page header (`.TH` line in [`man/osdoctor.1`](../man/osdoctor.1)) carries the version and date and is updated by hand.
 - Releases are tags `vX.Y.Z` on `main`. `c-final` is the frozen C implementation, not a release.
+- A `v*` tag cannot be moved or deleted, not even by an administrator: the "Protect release tags" ruleset on GitHub blocks it, because the PKGBUILD downloads the tarball of the tag. Check the commit before pushing the tag; a wrong tag needs a new version number.
 - Until 1.0 the project still treats check IDs, the JSON schema and exit codes as stable ([`output.md`](output.md)).
 
 ## Cutting a release
