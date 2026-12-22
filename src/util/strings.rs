@@ -159,8 +159,8 @@ impl Detail {
 }
 
 /// Push `value` into `set` unless it is already present or `set` has reached
-/// `cap`. This is the small, capped, de-duplicating "string set" the desktop
-/// config scanners use to collect missing commands / scripts.
+/// `cap`. This is the small, capped, de-duplicating "string set" the Waybar
+/// scanner uses to collect missing scripts.
 pub fn push_unique_capped(set: &mut Vec<String>, value: &str, cap: usize) {
     if set.iter().any(|v| v == value) || set.len() >= cap {
         return;

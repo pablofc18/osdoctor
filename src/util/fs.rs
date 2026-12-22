@@ -1,15 +1,14 @@
 //! Filesystem helpers: existence/permission predicates, executable lookup,
-//! home and XDG path handling, bounded file reads, and glob expansion.
-//! `access`/`glob` go through libc, which std does not expose.
+//! home and XDG path handling, and bounded file reads.
+//! `access` goes through libc, which std does not expose.
 //!
 //! Any call that touches a path can block forever on a filesystem that stopped
 //! answering, so every one of them runs on a worker thread with a deadline.
 
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::PathBuf;
 use std::sync::{mpsc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -164,11 +163,6 @@ pub fn path_writable(path: &str) -> io::Result<bool> {
     probe_access(path, libc::W_OK)
 }
 
-pub(crate) fn canonicalize(path: &str) -> io::Result<PathBuf> {
-    let owned = path.to_owned();
-    probe(path, move || std::fs::canonicalize(owned))
-}
-
 pub(crate) fn metadata(path: &str) -> io::Result<std::fs::Metadata> {
     let owned = path.to_owned();
     probe(path, move || std::fs::metadata(owned))
@@ -295,11 +289,6 @@ pub fn read_file(path: &str, max_bytes: usize) -> Option<String> {
     read_file_bytes(path, max_bytes).ok().map(decode)
 }
 
-/// `read_file` that says why nothing was read.
-pub(crate) fn read_text(path: &str, max_bytes: usize) -> io::Result<String> {
-    read_file_bytes(path, max_bytes).map(decode)
-}
-
 pub(crate) fn read_file_bytes(path: &str, max_bytes: usize) -> io::Result<Vec<u8>> {
     read_bounded(path, max_bytes, false)
 }
@@ -371,37 +360,6 @@ fn read_bounded(path: &str, limit: usize, tail: bool) -> io::Result<Vec<u8>> {
         }
         Ok(bytes)
     })
-}
-
-/// Expand a POSIX glob pattern via libc::glob (the matcher Hyprland's own
-/// `source =` globbing uses). Returns matched paths (empty on GLOB_NOMATCH or
-/// error), or `TimedOut` when the walk did not finish in time.
-pub fn glob_paths(pattern: &str) -> io::Result<Vec<String>> {
-    let owned = pattern.to_owned();
-    probe(pattern, move || Ok(glob_now(&owned)))
-}
-
-fn glob_now(pattern: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let c = match CString::new(pattern) {
-        Ok(c) => c,
-        Err(_) => return out,
-    };
-    unsafe {
-        let mut g: libc::glob_t = std::mem::zeroed();
-        if libc::glob(c.as_ptr(), 0, None, &mut g) == 0 {
-            for i in 0..g.gl_pathc {
-                let p = *g.gl_pathv.add(i);
-                if !p.is_null() {
-                    if let Ok(s) = CStr::from_ptr(p).to_str() {
-                        out.push(s.to_string());
-                    }
-                }
-            }
-        }
-        libc::globfree(&mut g);
-    }
-    out
 }
 
 #[cfg(test)]

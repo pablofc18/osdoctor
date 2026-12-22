@@ -11,7 +11,7 @@ The final C state is the `c-final` tag; it is not maintained and receives no fix
 
 ## Dependencies
 
-- `libc` covers the few syscalls std does not expose: `uname`, `statvfs`, `glob`, `access`, `kill`, `adjtimex`.
+- `libc` covers the few syscalls std does not expose: `uname`, `statvfs`, `access`, `kill`, `adjtimex`.
 - `serde` and `toml` parse the config file. A hand-written TOML subset parser was rejected: valid TOML outside the subset would be refused, and it is code to maintain forever. This moved the MSRV to 1.85.
 - No CLI crate (`clap`) and no JSON crate: argument parsing and the JSON writer are small, hand-written and pinned by tests, and the JSON layout must stay byte-for-byte stable.
 - No subprocess crate (`wait-timeout`, `duct`) and no async runtime: none of them kills a whole process group, so `killpg` would be hand-written anyway, and the subprocess layer is the most security-sensitive point of the tool.
@@ -71,9 +71,11 @@ Both orphan backends run in the same Bubblewrap worker. A read-only filesystem v
 - systemd-timedated is never asked, over sd-bus or through `timedatectl`: either call starts the service, and a scan must not start services. The `libsystemd` backend is therefore not used for this check.
 - Only when the clock is not synchronized, `systemctl show` reads the state of a fixed list of time sync services (systemd-timesyncd, chronyd, ntpd, openntpd) to tell a service that has not synchronized yet from no service at all.
 
-## Hyprland Lua configs
+## Hyprland bind commands (hyprland-binds) are not checked
 
-- Hyprland 0.55+ loads `$XDG_CONFIG_HOME/hypr/hyprland.lua` when it exists and `hyprland.conf` only otherwise; 0.57 no longer supports `.conf`. `hyprland-binds` therefore reports SKIP ("Hyprland Lua config: bind commands not checked") whenever `hyprland.lua` exists, and scans `hyprland.conf` only without it.
+- The scanner of `hyprland.conf` is retired. Hyprland 0.55 and 0.56 read that file only when there is no `$XDG_CONFIG_HOME/hypr/hyprland.lua`, and 0.57 reads only `hyprland.lua` and creates one when it is absent, so on an up-to-date system the scanner had nothing to judge.
+- Keeping it for Hyprland 0.56 and older was rejected: it meant maintaining a parser for a format Hyprland dropped, and an include it could not read ended in a wrong OK (issue #74). People on those versions no longer get the warning about missing programs.
+- `hyprland-binds` stays, because check IDs are public. It reports SKIP whichever config exists, and WARN only when the config path does not answer in time.
 - Lua is a program, so the commands it binds cannot be read statically; osdoctor never runs it.
 - `hyprctl binds -j` shows only a Lua reference for `exec_cmd` binds, not the command, so it cannot replace the scan.
 - `hyprctl eval` would run code inside the compositor, which a read-only scan must not do.

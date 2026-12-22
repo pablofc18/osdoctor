@@ -17,6 +17,11 @@ Until 1.0, check IDs, the JSON schema and exit codes stay stable
 - Release tags (`v*`) can no longer be moved or deleted.
 - Invisible and text-reordering Unicode characters are shown as `?` in the text
   report and escaped as `\uXXXX` in JSON.
+- `hyprland-binds` is retired and reports SKIP: programs run by Hyprland binds
+  are no longer checked. Hyprland 0.57 and newer read only `hyprland.lua`, which
+  osdoctor does not run, and on older versions the check could report OK without
+  having read every sourced file. The check ID stays valid. A scan whose only
+  warning was a missing bind command now exits 0.
 - `waybar-scripts` also reads `~/.config/waybar`, `~/waybar` and
   `/etc/xdg/waybar`, as Waybar does. With no Waybar config of your own it was
   SKIP; it now checks the packaged default, whose media player module runs a
@@ -26,8 +31,6 @@ Until 1.0, check IDs, the JSON schema and exit codes stay stable
 
 - A filesystem that stops answering no longer stalls a scan: every path access
   has a deadline, the scan has an overall limit, and the affected check warns.
-- Hyprland variable expansion has a size limit; a config that reaches it is
-  reported as not fully inspected.
 - `waybar-scripts` reads the config file Waybar loads: `config` wins over
   `config.jsonc`, and `WAYBAR_CONFIG_DIR` is searched first.
 - `waybar-scripts` looks up relative script paths in the home directory, where

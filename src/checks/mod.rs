@@ -132,7 +132,7 @@ pub const CHECKS: [CheckInfo; 22] = [
     info(
         "hyprland-binds",
         "Desktop",
-        "Programs run by Hyprland exec binds exist",
+        "Retired: Hyprland bind commands are not checked",
     ),
     info(
         "waybar-scripts",
