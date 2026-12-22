@@ -17,6 +17,13 @@ The final C state is the `c-final` tag; it is not maintained and receives no fix
 - No subprocess crate (`wait-timeout`, `duct`) and no async runtime: none of them kills a whole process group, so `killpg` would be hand-written anyway, and the subprocess layer is the most security-sensitive point of the tool.
 - A new crate needs a need std and the existing crates cannot meet, and is discussed before it is added.
 
+## CI inputs and known vulnerabilities
+
+- Actions are pinned to a full commit SHA, with the version in a comment, because the owner of an action can move its tags. Dependabot proposes the new SHA.
+- The `archlinux:latest` containers stay unpinned on purpose: they test against what Arch ships today.
+- The advisory check is `cargo audit` rather than `cargo deny`: it needs no policy file, and osdoctor has no use for license or ban rules. It comes from the Arch repositories, so CI trusts no extra third-party action.
+- The advisory job is not a required check: an advisory published overnight must not block an unrelated merge. Dependabot alerts report advisories between CI runs.
+
 ## Optional native backends
 
 `libsystemd` (sd-bus) and `libalpm` are opt-in cargo features with hand-written FFI, not crates such as `zbus` or `alpm-rs`.
@@ -72,6 +79,12 @@ Both orphan backends run in the same Bubblewrap worker. A read-only filesystem v
 - Lua is a program, so the commands it binds cannot be read statically; osdoctor never runs it.
 - `hyprctl binds -j` shows only a Lua reference for `exec_cmd` binds, not the command, so it cannot replace the scan.
 - `hyprctl eval` would run code inside the compositor, which a read-only scan must not do.
+
+## Waybar's files
+
+- The reference is Waybar's own code: `Config::findConfigPath` and `CONFIG_DIRS` for the order of files and directories, `util/json.hpp` for how strings are read. `/etc/xdg/waybar` is part of that order, so without a config of the user the packaged default is checked. `./resources/`, which only exists in Waybar's source tree, is left out.
+- Waybar runs its commands in the directory it was started in, which osdoctor cannot know. Relative paths are looked up in the home directory, where Hyprland and the systemd user manager start their programs, and the texts say so. Not judging them was rejected: a script that only exists in the config directory would then pass, although Waybar cannot start it.
+- `\x` escapes are read as Waybar rewrites them. Raw control characters inside a string stay unreadable: jsoncpp, Waybar's parser, has refused them since 1.9.7, so Waybar does not load such a config either.
 
 ## Parked: external check plugins (issue #5)
 

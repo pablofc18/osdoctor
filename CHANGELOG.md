@@ -7,8 +7,14 @@ Until 1.0, check IDs, the JSON schema and exit codes stay stable
 
 ## [Unreleased]
 
+### Added
+
+- CI fails when a crate in `Cargo.lock` has a known vulnerability, and
+  Dependabot proposes updates every week.
+
 ### Changed
 
+- Release tags (`v*`) can no longer be moved or deleted.
 - Invisible and text-reordering Unicode characters are shown as `?` in the text
   report and escaped as `\uXXXX` in JSON.
 - `hyprland-binds` is retired and reports SKIP: programs run by Hyprland binds
@@ -16,11 +22,20 @@ Until 1.0, check IDs, the JSON schema and exit codes stay stable
   osdoctor does not run, and on older versions the check could report OK without
   having read every sourced file. The check ID stays valid. A scan whose only
   warning was a missing bind command now exits 0.
+- `waybar-scripts` also reads `~/.config/waybar`, `~/waybar` and
+  `/etc/xdg/waybar`, as Waybar does. With no Waybar config of your own it was
+  SKIP; it now checks the packaged default, whose media player module runs a
+  script that the package does not install, so it can report FAIL.
 
 ### Fixed
 
 - A filesystem that stops answering no longer stalls a scan: every path access
   has a deadline, the scan has an overall limit, and the affected check warns.
+- `waybar-scripts` reads the config file Waybar loads: `config` wins over
+  `config.jsonc`, and `WAYBAR_CONFIG_DIR` is searched first.
+- `waybar-scripts` looks up relative script paths in the home directory, where
+  Waybar normally starts, and no longer in the Waybar config directory.
+- `waybar-scripts` accepts the `\xNN` escapes Waybar accepts.
 
 ## [0.2.2] - 2026-12-21
 

@@ -387,6 +387,7 @@ mod tests {
 
     #[test]
     fn executable_lookup() {
+        let _g = crate::ENV_MUTEX.lock().unwrap();
         assert!(is_executable_in_path("sh"));
         assert!(is_executable_in_path("/bin/sh"));
         assert!(!is_executable_in_path(
