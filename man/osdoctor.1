@@ -169,7 +169,7 @@ keys and their defaults are:
 (30). A threshold of 0 disables that level, and a fail value must not exceed
 its warn value. The boot thresholds only apply when
 .I /boot
-is a separate filesystem.
+is a separate filesystem and is mounted; a scan never mounts it.
 .PP
 Invalid configuration (a missing
 .B \-\-config

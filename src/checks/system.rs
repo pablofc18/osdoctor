@@ -1,12 +1,14 @@
 //! System checks: kernel, kernel modules, root and /boot disk space, /tmp
-//! writability, memory. Uses libc uname/stat/statvfs, /usr/lib/modules and
-//! /proc/meminfo; never shells out.
+//! writability, memory. Uses libc uname/stat/statfs/statvfs, /usr/lib/modules
+//! and /proc/meminfo; never shells out.
 
 use crate::config::{Config, Thresholds};
 use crate::model::{CheckResult, CheckStatus};
 use crate::util::fs::{path_writable, probe};
 use std::ffi::CStr;
 use std::io;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
 const GROUP: &str = "System";
@@ -41,14 +43,18 @@ fn statvfs_now(path: &str) -> Option<u64> {
         if libc::statvfs(c.as_ptr(), &mut vfs) != 0 {
             return None;
         }
-        // The casts are needed on 32-bit targets, where `f_frsize` (and
-        // `f_bavail` without 64-bit file offsets) is 32 bits. On 64-bit
-        // targets both are already u64, which some clippy releases report
-        // as an unnecessary cast.
-        #[allow(clippy::unnecessary_cast)]
-        let free = vfs.f_bavail as u64 * vfs.f_frsize as u64;
-        Some(free)
+        Some(free_bytes_in(&vfs))
     }
+}
+
+fn free_bytes_in(vfs: &libc::statvfs) -> u64 {
+    // The casts are needed on 32-bit targets, where `f_frsize` (and
+    // `f_bavail` without 64-bit file offsets) is 32 bits. On 64-bit
+    // targets both are already u64, which some clippy releases report
+    // as an unnecessary cast.
+    #[allow(clippy::unnecessary_cast)]
+    let free = vfs.f_bavail as u64 * vfs.f_frsize as u64;
+    free
 }
 
 /// The ID of the device holding `path` (`st_dev`), or None when it cannot
@@ -62,6 +68,51 @@ fn device_of(path: &str) -> Option<u64> {
         }
         Some(st.st_dev)
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Space {
+    Free(u64),
+    /// An automount with nothing mounted on it.
+    IdleAutomount,
+    Unknown,
+}
+
+struct Filesystem {
+    dev: u64,
+    space: Space,
+}
+
+/// The filesystem at `path`, or None when `path` cannot be opened.
+///
+/// statvfs(2) on the path itself would mount an idle automount. An `O_PATH`
+/// descriptor refers to the automount directory instead (open(2)), and every
+/// value read from it is about one filesystem, even if `path` is mounted or
+/// unmounted meanwhile.
+fn filesystem_at(path: &str) -> Option<Filesystem> {
+    let dir = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_PATH)
+        .open(path)
+        .ok()?;
+    let dev = dir.metadata().ok()?.dev();
+    let fd = dir.as_raw_fd();
+    // SAFETY: `dir` keeps fd open, both structures are plain integers, for
+    // which zero is valid, and each is read only after its call succeeded.
+    let space = unsafe {
+        let mut fs: libc::statfs = std::mem::zeroed();
+        let mut vfs: libc::statvfs = std::mem::zeroed();
+        if libc::fstatfs(fd, &mut fs) != 0 {
+            Space::Unknown
+        } else if fs.f_type == libc::AUTOFS_SUPER_MAGIC {
+            Space::IdleAutomount
+        } else if libc::fstatvfs(fd, &mut vfs) != 0 {
+            Space::Unknown
+        } else {
+            Space::Free(free_bytes_in(&vfs))
+        }
+    };
+    Some(Filesystem { dev, space })
 }
 
 fn parse_meminfo_line(line: &str, key: &str) -> Option<u64> {
@@ -278,30 +329,29 @@ not fit, mkinitcpio fails halfway and can leave the system unable to boot. Look 
 kernels and initramfs images of kernels that are no longer installed, and for fallback \
 initramfs images, which are often the largest files there.";
 
-/// The boot-disk-space row, given the device IDs of / and /boot and the free
-/// space on /boot (None = stat or statvfs failed).
+/// The boot-disk-space row, given the device ID of / and the filesystem at
+/// /boot (None = could not be read).
 ///
 /// SKIP, not WARN, when /boot is missing, unreadable or on the root
 /// filesystem: many systems have no separate /boot, and root-disk-space
-/// already covers one that lives on /.
-fn boot_result(
-    root_dev: Option<u64>,
-    boot_dev: Option<u64>,
-    free_bytes: Option<u64>,
-    t: &Thresholds,
-) -> CheckResult {
+/// already covers one that lives on /. An idle automount is SKIP too: it is a
+/// normal state, and reading its free space would mount it.
+fn boot_result(root_dev: Option<u64>, boot: Option<Filesystem>, t: &Thresholds) -> CheckResult {
     const ID: &str = "boot-disk-space";
     let skip = |message: &str| CheckResult::new(ID, GROUP, CheckStatus::Skip, message, "");
-    let Some(boot_dev) = boot_dev else {
+    let Some(boot) = boot else {
         return skip("/boot not found");
     };
+    if boot.space == Space::IdleAutomount {
+        return skip("/boot not checked: its automount is not mounted");
+    }
     let Some(root_dev) = root_dev else {
         return skip("Could not stat root filesystem");
     };
-    if boot_dev == root_dev {
+    if boot.dev == root_dev {
         return skip("/boot is on the root filesystem");
     }
-    let Some(free_bytes) = free_bytes else {
+    let Space::Free(free_bytes) = boot.space else {
         return skip("Could not stat /boot filesystem");
     };
     let message = format!("Boot partition has {} MB free", free_bytes / MIB);
@@ -319,14 +369,9 @@ fn run_boot(results: &mut Vec<CheckResult>, t: &Thresholds) {
 }
 
 fn boot_probe(t: &Thresholds) -> io::Result<CheckResult> {
-    let boot_dev = probe("/boot", || Ok(device_of("/boot")))?;
+    let boot = probe("/boot", || Ok(filesystem_at("/boot")))?;
     let root_dev = probe("/", || Ok(device_of("/")))?;
-    // Only look at free space when /boot is its own filesystem.
-    let free = match (boot_dev, root_dev) {
-        (Some(b), Some(r)) if b != r => statvfs_free_bytes("/boot")?,
-        _ => None,
-    };
-    Ok(boot_result(root_dev, boot_dev, free, t))
+    Ok(boot_result(root_dev, boot, t))
 }
 
 fn run_tmp(results: &mut Vec<CheckResult>) {
@@ -620,16 +665,20 @@ mod tests {
         assert_eq!(boot_status(500 * GIB, &t), CheckStatus::Fail);
     }
 
+    fn boot_fs(dev: u64, space: Space) -> Option<Filesystem> {
+        Some(Filesystem { dev, space })
+    }
+
     #[test]
     fn boot_results_for_a_separate_partition() {
         let t = Thresholds::default();
-        let ok = boot_result(Some(1), Some(2), Some(812 * MIB + 5), &t);
+        let ok = boot_result(Some(1), boot_fs(2, Space::Free(812 * MIB + 5)), &t);
         assert_eq!(ok.id, "boot-disk-space");
         assert_eq!(ok.group, "System");
         assert_eq!((ok.status, ok.explain), (CheckStatus::Ok, ""));
         assert_eq!(ok.message, "Boot partition has 812 MB free");
-        let warn = boot_result(Some(1), Some(2), Some(150 * MIB), &t);
-        let fail = boot_result(Some(1), Some(2), Some(20 * MIB), &t);
+        let warn = boot_result(Some(1), boot_fs(2, Space::Free(150 * MIB)), &t);
+        let fail = boot_result(Some(1), boot_fs(2, Space::Free(20 * MIB)), &t);
         assert_eq!(warn.status, CheckStatus::Warn);
         assert_eq!(warn.message, "Boot partition has 150 MB free");
         assert_eq!(fail.status, CheckStatus::Fail);
@@ -643,21 +692,53 @@ mod tests {
     #[test]
     fn boot_skips_when_not_separate_or_unknown() {
         let t = Thresholds::default();
-        let tiny = Some(0);
-        let same = boot_result(Some(7), Some(7), tiny, &t);
+        let same = boot_result(Some(7), boot_fs(7, Space::Free(0)), &t);
         assert_eq!(same.status, CheckStatus::Skip);
         assert_eq!(same.message, "/boot is on the root filesystem");
-        let missing = boot_result(Some(7), None, tiny, &t);
+        let missing = boot_result(Some(7), None, &t);
         assert_eq!(missing.status, CheckStatus::Skip);
         assert_eq!(missing.message, "/boot not found");
-        let no_root = boot_result(None, Some(7), tiny, &t);
+        let no_root = boot_result(None, boot_fs(7, Space::Free(0)), &t);
         assert_eq!(no_root.status, CheckStatus::Skip);
-        let no_vfs = boot_result(Some(1), Some(2), None, &t);
+        let no_vfs = boot_result(Some(1), boot_fs(2, Space::Unknown), &t);
         assert_eq!(no_vfs.status, CheckStatus::Skip);
         assert_eq!(no_vfs.message, "Could not stat /boot filesystem");
         for r in [&same, &missing, &no_root, &no_vfs] {
             assert_eq!(r.explain, "");
         }
+    }
+
+    #[test]
+    fn boot_on_an_idle_automount_is_skipped() {
+        // Decision: a scan never mounts /boot to read its free space (docs/decisions.md).
+        // Device IDs as stat reported them for / and an idle systemd automount.
+        let row = boot_result(
+            Some(166),
+            boot_fs(183, Space::IdleAutomount),
+            &Thresholds::default(),
+        );
+        assert_eq!(row.status, CheckStatus::Skip);
+        assert_eq!(
+            row.message,
+            "/boot not checked: its automount is not mounted"
+        );
+    }
+
+    #[test]
+    fn a_mounted_directory_reports_its_device_and_free_space() {
+        // The idle automount decision leaves a mounted /boot reported as before.
+        let dir = crate::unique_dir("mounted_boot");
+        let path = dir.to_str().unwrap();
+        let fs = filesystem_at(path).unwrap();
+        assert_eq!(Some(fs.dev), device_of(path));
+        // A directory the test could create is on a filesystem with free space.
+        assert!(
+            matches!(fs.space, Space::Free(n) if n > 0),
+            "{:?}",
+            fs.space
+        );
+        std::fs::remove_dir(&dir).unwrap();
+        assert!(filesystem_at(path).is_none());
     }
 
     #[test]
