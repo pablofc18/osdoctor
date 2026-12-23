@@ -1,6 +1,6 @@
 # Maintainer: pablofc18 <pablofc18@gmail.com>
 pkgname=osdoctor
-pkgver=0.2.1
+pkgver=0.2.2
 pkgrel=1
 pkgdesc="Linux desktop health checks for Arch/Hyprland systems"
 arch=('x86_64' 'aarch64')
@@ -11,7 +11,7 @@ makedepends=('cargo')
 optdepends=('hyprland: Hyprland desktop/session checks'
             'waybar: Waybar configuration checks')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('a4d78321c8b087f627cd297c0d1362efc3d8d0f7de0100f6046f9e19df25f21e')
+sha256sums=('0896ff5f348653cdcd51b506e30f47c8c53fb95bc9cf561a59cdc65904b13620')
 
 # Build with the sd-bus service backend and the libalpm package backend; both
 # systemd-libs and pacman are always present on Arch. The features are passed
