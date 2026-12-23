@@ -11,7 +11,7 @@ The final C state is the `c-final` tag; it is not maintained and receives no fix
 
 ## Dependencies
 
-- `libc` covers the few syscalls std does not expose: `uname`, `statvfs`, `access`, `kill`, `adjtimex`.
+- `libc` covers the few syscalls std does not expose: `uname`, `statfs`, `statvfs`, `access`, `kill`, `adjtimex`.
 - `serde` and `toml` parse the config file. A hand-written TOML subset parser was rejected: valid TOML outside the subset would be refused, and it is code to maintain forever. This moved the MSRV to 1.85.
 - No CLI crate (`clap`) and no JSON crate: argument parsing and the JSON writer are small, hand-written and pinned by tests, and the JSON layout must stay byte-for-byte stable.
 - No subprocess crate (`wait-timeout`, `duct`) and no async runtime: none of them kills a whole process group, so `killpg` would be hand-written anyway, and the subprocess layer is the most security-sensitive point of the tool.
@@ -50,6 +50,13 @@ Subprocess capture uses one five-second deadline (`DEFAULT_TIMEOUT`) and a combi
 ## Filesystem deadlines
 
 A network or FUSE mount that stops answering blocks any call that touches it, not only reads. Each such call runs on a worker thread with a five-second deadline, the path is remembered so it costs that once, and one 60-second limit covers the whole scan. The deadline cannot free a thread the kernel holds in uninterruptible sleep; a supervising process for every scan was not judged worth that case.
+
+## Automounts
+
+- `boot-disk-space` never mounts `/boot`. When it is an automount with nothing mounted on it, the check reports SKIP. systemd sets up such an automount by itself on UEFI systems that have no `/boot` entry in `fstab`.
+- `/boot` is opened with `O_PATH`, and its type and free space are read from that descriptor. `statvfs` on the path would mount it.
+- Mounting it, to read the free space on every scan, was rejected: a scan must not change what it inspects. The cost is that low space on an unmounted `/boot` is not reported.
+- WARN was rejected: an idle automount is a normal state.
 
 ## Invisible characters in reports
 

@@ -31,6 +31,8 @@ Until 1.0, check IDs, the JSON schema and exit codes stay stable
 
 - A filesystem that stops answering no longer stalls a scan: every path access
   has a deadline, the scan has an overall limit, and the affected check warns.
+- `boot-disk-space` no longer mounts `/boot` when it is an automount that is not
+  mounted: it reports SKIP and leaves it unmounted.
 - `waybar-scripts` reads the config file Waybar loads: `config` wins over
   `config.jsonc`, and `WAYBAR_CONFIG_DIR` is searched first.
 - `waybar-scripts` looks up relative script paths in the home directory, where

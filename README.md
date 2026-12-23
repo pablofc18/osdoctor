@@ -94,7 +94,7 @@ Output is colorized when writing to a terminal, and plain when piped or when
 | System   | `kernel-version`          | Kernel release via `uname(2)`                                         |
 | System   | `kernel-modules-match`    | `/usr/lib/modules` has the running kernel (WARN = reboot likely pending after a kernel upgrade; SKIP when there are no modules to check) |
 | System   | `root-disk-space`         | Free space on `/` (WARN < 10 GB, FAIL < 2 GB)                         |
-| System   | `boot-disk-space`         | Free space on `/boot` (WARN < 300 MB, FAIL < 100 MB; SKIP when `/boot` is missing or on the root filesystem) |
+| System   | `boot-disk-space`         | Free space on `/boot` (WARN < 300 MB, FAIL < 100 MB; SKIP when `/boot` is missing, on the root filesystem, or an automount that is not mounted, since a scan does not mount it) |
 | System   | `tmp-writable`            | `/tmp` is writable                                                   |
 | System   | `memory-info`             | `/proc/meminfo` (WARN when < 10% available or `MemAvailable` is missing or invalid) |
 | System   | `recent-coredumps`        | Crashes in the last 24 hours visible to your user, via `coredumpctl` (WARN lists the programs; SKIP without `coredumpctl`) |
@@ -267,7 +267,7 @@ Rules:
 - `[thresholds]` set the limits used by the root and boot disk space, memory
   and last system upgrade checks. A threshold of `0` disables that level, and
   a fail limit must not exceed its warn limit. The boot limits only apply when
-  `/boot` is a separate filesystem.
+  `/boot` is a separate filesystem and is mounted.
 - `[checks]` maps a check ID (see [Checks](#checks), or run `osdoctor checks`)
   to a mode. `warn` and
   `fail` only affect results that are already WARN or FAIL; OK and SKIP rows are
@@ -385,7 +385,7 @@ tests/                  integration tests (JSON + text goldens against examples/
 ```
 
 The crate dependencies are `libc`, `serde`, and `toml`. `libc` covers the
-handful of syscalls std does not expose (`uname`, `statvfs`, `access`, `adjtimex`);
+handful of syscalls std does not expose (`uname`, `statfs`, `statvfs`, `access`, `adjtimex`);
 `serde` and `toml` parse the config file (`src/config.rs`). The optional
 `libsystemd` and `libalpm` features link those system libraries through small
 hand-written FFI modules (`src/checks/services_sdbus.rs`,
