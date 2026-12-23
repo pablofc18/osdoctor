@@ -85,6 +85,7 @@ Both orphan backends run in the same Bubblewrap worker. A read-only filesystem v
 - The reference is Waybar's own code: `Config::findConfigPath` and `CONFIG_DIRS` for the order of files and directories, `util/json.hpp` for how strings are read. `/etc/xdg/waybar` is part of that order, so without a config of the user the packaged default is checked. `./resources/`, which only exists in Waybar's source tree, is left out.
 - Waybar runs its commands in the directory it was started in, which osdoctor cannot know. Relative paths are looked up in the home directory, where Hyprland and the systemd user manager start their programs, and the texts say so. Not judging them was rejected: a script that only exists in the config directory would then pass, although Waybar cannot start it.
 - `\x` escapes are read as Waybar rewrites them. Raw control characters inside a string stay unreadable: jsoncpp, Waybar's parser, has refused them since 1.9.7, so Waybar does not load such a config either.
+- One UTF-8 byte order mark at the start of a file is skipped, as jsoncpp does. A second one, or one after a space, is an error in both.
 
 ## Parked: external check plugins (issue #5)
 

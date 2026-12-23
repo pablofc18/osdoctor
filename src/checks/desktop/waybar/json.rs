@@ -7,6 +7,8 @@ pub(super) enum Value {
 }
 
 pub(super) fn parse(text: &str) -> Option<Value> {
+    // jsoncpp, Waybar's parser, skips one byte order mark, only at the start.
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     // Waybar rewrites every `\x` this way before it parses, because JSON has
     // no such escape.
     let text = text.replace("\\x", "\\u00");
