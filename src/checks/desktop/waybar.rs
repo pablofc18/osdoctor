@@ -193,10 +193,13 @@ fn scan_commands(
 ) -> bool {
     let mut complete = true;
     for cmd in commands {
-        // sh -c expands environment variables before running the program.
-        let Some(prog) = command_word(cmd) else {
+        // sh joins a line that ends in a backslash with the next one before
+        // it looks for words, even in the middle of a name.
+        let cmd = cmd.replace("\\\n", "");
+        let Some(prog) = command_word(&cmd) else {
             continue;
         };
+        // sh -c expands environment variables before running the program.
         let Some(expanded) = expand_env_vars(prog, EXPANSION_MAX_BYTES) else {
             complete = false;
             continue;
@@ -649,6 +652,54 @@ mod tests {
             missing,
             vec!["~/.config/waybar/scripts/missing-click".to_string()]
         );
+    }
+
+    #[test]
+    fn lines_joined_with_a_backslash_are_one_command() {
+        // The bug: these scripts exist and sh runs them, but they were
+        // reported missing with the backslash and newline in their names.
+        let dir = unique_dir("waybar_joined");
+        std::fs::create_dir_all(dir.join("scripts")).unwrap();
+        std::fs::write(dir.join("scripts/present"), "#!/bin/sh\n").unwrap();
+        let content = r#"{
+          "a": { "exec": "./scripts/present\\\n --flag" },
+          "b": { "exec": "\\\n./scripts/present" },
+          "c": { "exec": "./scripts/\\\npresent" },
+          "d": { "exec": "./scripts/\\\ngone" }
+        }"#;
+        let (missing, checked) = scan(content, dir.to_str().unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(checked, 4);
+        assert_eq!(missing, ["./scripts/gone"]);
+    }
+
+    #[test]
+    fn a_leading_byte_order_mark_is_skipped() {
+        // The bug: Waybar loads such files, but the check warned that it could
+        // not inspect them.
+        let dir = unique_dir("waybar_bom");
+        std::fs::create_dir_all(dir.join("waybar")).unwrap();
+        let row = |config: &str| {
+            std::fs::write(dir.join("waybar/config"), config).unwrap();
+            let mut rows = check_in(&dir);
+            assert_eq!(rows.len(), 1);
+            rows.remove(0)
+        };
+        std::fs::write(
+            dir.join("waybar/more.jsonc"),
+            "\u{feff}{\"custom/b\": {\"exec\": \"./scripts/gone-b\"}}",
+        )
+        .unwrap();
+        let one = row(
+            "\u{feff}{\"include\": \"more.jsonc\", \"custom/a\": {\"exec\": \"./scripts/gone-a\"}}",
+        );
+        // Waybar refuses a second mark, so the config stays uninspected.
+        let two = row("\u{feff}\u{feff}{}");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(one.status, CheckStatus::Fail);
+        assert_eq!(one.message, "2 Waybar scripts not found");
+        assert_eq!(one.detail, "./scripts/gone-a, ./scripts/gone-b");
+        assert_eq!(two.status, CheckStatus::Warn);
     }
 
     #[test]

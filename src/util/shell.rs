@@ -35,16 +35,18 @@ fn unquote(word: &str) -> &str {
     word
 }
 
-/// Characters that end a word in sh: operators, redirections, subshells.
-const OPERATORS: &[char] = &['&', '|', ';', '(', ')', '<', '>'];
+/// Characters that end a word in sh: operators, redirections, subshells, and
+/// the newline, which ends a command as `;` does.
+const OPERATORS: &[char] = &['&', '|', ';', '(', ')', '<', '>', '\n'];
 
 /// The program `sh -c cmd` would execute, or None when it cannot be resolved
 /// statically: an empty command, a builtin or reserved word, or a word that
 /// starts with shell syntax (operators, redirections, subshells, groups).
-/// Words are split on blanks and end at an operator (`foo;` is `foo`);
-/// quoting inside a word is not interpreted.
+/// Words are split on blanks and end at an operator (`foo;` is `foo`) or a
+/// newline; quoting inside a word is not interpreted.
 pub fn command_word(cmd: &str) -> Option<&str> {
     let word = cmd
+        .trim_start_matches([' ', '\t', '\n'])
         .split([' ', '\t'])
         .find(|w| !w.is_empty() && !is_assignment(w))?;
     if word.starts_with(OPERATORS) || word.starts_with(['{', '}']) {
@@ -77,6 +79,21 @@ mod tests {
         assert_eq!(command_word("foo|grep x"), Some("foo"));
         assert_eq!(command_word("foo>/dev/null"), Some("foo"));
         assert_eq!(command_word("$(foo)"), Some("$"));
+    }
+
+    #[test]
+    fn a_newline_ends_a_command() {
+        // The bug: a script followed or preceded by a newline was looked up
+        // with the newline in its name, and reported missing.
+        assert_eq!(command_word("~/scripts/x.sh\n"), Some("~/scripts/x.sh"));
+        assert_eq!(command_word("\n \n~/scripts/x.sh"), Some("~/scripts/x.sh"));
+        assert_eq!(
+            command_word("~/scripts/x.sh\nnotify-send done"),
+            Some("~/scripts/x.sh")
+        );
+        assert_eq!(command_word("cd\n~/scripts/x.sh"), None);
+        // sh keeps a carriage return in the name, so the file is not found.
+        assert_eq!(command_word("~/scripts/x.sh\r\n"), Some("~/scripts/x.sh\r"));
     }
 
     #[test]

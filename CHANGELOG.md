@@ -36,6 +36,10 @@ Until 1.0, check IDs, the JSON schema and exit codes stay stable
 - `waybar-scripts` looks up relative script paths in the home directory, where
   Waybar normally starts, and no longer in the Waybar config directory.
 - `waybar-scripts` accepts the `\xNN` escapes Waybar accepts.
+- `waybar-scripts` no longer reports an existing script as missing when its
+  command holds a newline.
+- `waybar-scripts` reads a config or included file that starts with a UTF-8 byte
+  order mark, as Waybar does.
 
 ## [0.2.2] - 2026-12-21
 
