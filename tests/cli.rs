@@ -412,9 +412,14 @@ fn package_sandbox_supported() -> bool {
             "--remount-ro",
             "/proc",
             "--",
-            "/usr/bin/awk",
-            "BEGIN { root = 0 } { if ($5 == \"/\") root = 1; if ($6 !~ /(^|,)ro(,|$)/) exit 1 } END { if (!root) exit 1 }",
-            "/proc/self/mountinfo",
+            "/bin/sh",
+            "-c",
+            // As the worker does: `/` is read-only, and so is every other mount
+            // unless this user is denied the way to it.
+            r#"awk '$5 == "/" && $6 ~ /(^|,)ro(,|$)/ { root = 1 } END { exit !root }' /proc/self/mountinfo || exit 1
+               awk '$6 !~ /(^|,)ro(,|$)/ { print $5 }' /proc/self/mountinfo | while read -r mount; do
+                   LC_ALL=C stat -- "$mount" 2>&1 | grep -q 'Permission denied' || exit 1
+               done"#,
         ])
         .output()
         .is_ok_and(|o| o.status.success())

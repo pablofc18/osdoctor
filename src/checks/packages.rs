@@ -227,7 +227,26 @@ fn protected_view() -> bool {
     }
     crate::util::fs::read_file("/proc/self/mountinfo", 1024 * 1024)
         .as_deref()
-        .is_some_and(all_mounts_read_only)
+        .is_some_and(|mounts| no_writable_mounts(mounts, access_denied))
+}
+
+/// Whether the kernel denies this process the way to `path`. Any other answer,
+/// a missing path included, does not count: nothing is known then.
+fn access_denied(path: &str) -> bool {
+    let Ok(path) = std::ffi::CString::new(path) else {
+        return false;
+    };
+    let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+    // SAFETY: path is a C string and stat is only written to; it is never read.
+    let result = unsafe {
+        libc::fstatat(
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            stat.as_mut_ptr(),
+            libc::AT_SYMLINK_NOFOLLOW | libc::AT_NO_AUTOMOUNT,
+        )
+    };
+    result != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::EACCES)
 }
 
 fn only_standard_descriptors_inherited() -> bool {
@@ -248,7 +267,12 @@ fn only_standard_descriptors_inherited() -> bool {
     })
 }
 
-fn all_mounts_read_only(mountinfo: &str) -> bool {
+/// Whether every mount in `mountinfo` is read-only or out of reach, and `/` is
+/// among the read-only ones. Bubblewrap cannot remount what the user cannot
+/// reach, such as a container's root under /var/lib/docker, and leaves it
+/// writable. `denied` tells whether this process, which holds no capabilities,
+/// is refused the way to a path; it can then not write there either.
+fn no_writable_mounts(mountinfo: &str, denied: impl Fn(&str) -> bool) -> bool {
     let mut root = false;
     for line in mountinfo.lines() {
         let mut fields = line.split_ascii_whitespace();
@@ -258,12 +282,24 @@ fn all_mounts_read_only(mountinfo: &str) -> bool {
         let Some(flags) = fields.next() else {
             return false;
         };
-        if !flags.split(',').any(|flag| flag == "ro") {
+        if flags.split(',').any(|flag| flag == "ro") {
+            root |= mountpoint == "/";
+        } else if !denied(&unescape_mountpoint(mountpoint)) {
             return false;
         }
-        root |= mountpoint == "/";
     }
     root
+}
+
+/// The path in a mountinfo field, where the kernel writes blanks, newlines and
+/// backslashes as octal escapes.
+fn unescape_mountpoint(field: &str) -> String {
+    // The backslash comes last, so it cannot start another escape.
+    field
+        .replace("\\040", " ")
+        .replace("\\011", "\t")
+        .replace("\\012", "\n")
+        .replace("\\134", "\\")
 }
 
 fn classify_worker(c: Captured) -> Query {
@@ -686,10 +722,51 @@ mod tests {
         // These are Linux mountinfo records from a disposable package-query namespace.
         let protected = "188 177 0:44 / / ro,nosuid,nodev - tmpfs tmpfs rw\n\
                          190 188 0:36 /db /var/lib/pacman ro,nosuid,nodev - btrfs /dev/root rw\n";
-        assert!(all_mounts_read_only(protected));
+        assert!(no_writable_mounts(protected, |_| false));
         let writable_database = protected.replace("/var/lib/pacman ro,", "/var/lib/pacman rw,");
-        assert!(!all_mounts_read_only(&writable_database));
-        assert!(!all_mounts_read_only(protected.lines().nth(1).unwrap()));
+        assert!(!no_writable_mounts(&writable_database, |_| false));
+        assert!(!no_writable_mounts(
+            protected.lines().nth(1).unwrap(),
+            |_| false
+        ));
+    }
+
+    #[test]
+    fn a_writable_mount_counts_only_when_it_can_be_reached() {
+        // The bug: a running container left a writable mount in a root-only
+        // directory, and the query was refused.
+        let mounts = "188 177 0:44 / / ro,nosuid - ext4 /dev/root rw\n\
+                      190 188 0:36 / /var/lib/docker/my\\040fs/merged rw - overlay overlay rw\n";
+        let docker = |path: &str| path == "/var/lib/docker/my fs/merged";
+        assert!(no_writable_mounts(mounts, docker));
+        assert!(!no_writable_mounts(mounts, |_| false));
+        // A second writable mount that can be reached still refuses the query.
+        let database = "191 188 0:37 / /var/lib/pacman rw - btrfs /dev/root rw\n";
+        assert!(!no_writable_mounts(&format!("{mounts}{database}"), docker));
+        // `/` itself must be read-only.
+        assert!(!no_writable_mounts(
+            &mounts.replace("/ / ro,", "/ / rw,"),
+            |_| true
+        ));
+    }
+
+    #[test]
+    fn only_a_denied_path_is_out_of_reach() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::unique_dir("denied");
+        let closed = dir.join("closed");
+        std::fs::create_dir_all(closed.join("mount")).unwrap();
+        let inside = closed.join("mount");
+        let inside = inside.to_str().unwrap();
+        assert!(!access_denied(inside));
+        assert!(!access_denied(dir.join("missing").to_str().unwrap()));
+        let mode = |bits| std::fs::Permissions::from_mode(bits);
+        std::fs::set_permissions(&closed, mode(0o000)).unwrap();
+        let denied = access_denied(inside);
+        std::fs::set_permissions(&closed, mode(0o700)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        // SAFETY: geteuid has no preconditions. Root is not refused anything.
+        assert_eq!(denied, unsafe { libc::geteuid() } != 0);
     }
 
     #[test]

@@ -42,6 +42,9 @@ Until 1.0, check IDs, the JSON schema and exit codes stay stable
   command holds a newline.
 - `waybar-scripts` reads a config or included file that starts with a UTF-8 byte
   order mark, as Waybar does.
+- `orphan-packages` no longer warns that its sandbox is unavailable when a
+  filesystem is mounted in a directory only root can enter, as with a running
+  Docker container.
 
 ## [0.2.2] - 2026-12-21
 

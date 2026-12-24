@@ -64,7 +64,7 @@ Control characters and invisible or text-reordering characters never reach a rep
 
 ## Read-only package queries
 
-Both orphan backends run in the same Bubblewrap worker. A read-only filesystem view protects the database without depending on the write behavior of a particular version of the package tools. If that view cannot be established, the query is not run.
+Both orphan backends run in the same Bubblewrap worker. A read-only filesystem view protects the database without depending on the write behavior of a particular version of the package tools. If that view cannot be established, the query is not run. Bubblewrap leaves a mount writable when the user cannot reach it, such as a running container under `/var/lib/docker`; the worker, which holds no capabilities, accepts such a mount only when the kernel denies it the path. Any other writable mount stops the query.
 
 ## Checks of user services
 
