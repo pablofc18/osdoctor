@@ -40,7 +40,7 @@ The library exists so the integration tests under [`tests/`](../tests/) can call
 - **`CheckResult::new` is for OK and SKIP only; `CheckResult::problem` is for WARN and FAIL and requires a non-empty ASCII explanation.** Debug assertions enforce both.
 - **`id` and `group` are `&'static str`**: they are always literals.
 - **Only [`output/`](../src/output/) writes to stdout or stderr.** `write_stdout` treats a closed pipe as success (`osdoctor scan | head -1`) and never panics; a check never prints.
-- **Tool responses go through `util::exec`** with fixed arguments, without a shell. The orphan worker executes the fixed pacman query inside the same read-only filesystem view used for libalpm.
+- **Tool responses go through `util::exec`** with fixed arguments, without a shell, and in the `C.UTF-8` locale, because checks recognize some messages by their text. The orphan worker executes the fixed pacman query inside the same read-only filesystem view used for libalpm.
 - **Diagnostic content reads are bounded.** Waybar config reads are capped at 1 MiB, include depth at 32, a value built by variable expansion at 64 KiB, detail text at 1024 bytes, listed items at fixed caps.
 - **Every call that touches a path is bounded** (reads, `access`, `stat`, `statvfs`, directory listings, `PATH` lookup): 5 seconds each and 60 seconds for the whole scan. A path or `PATH` entry that did not answer is not asked again. New checks use [`util/fs.rs`](../src/util/fs.rs), never `std::fs` or libc directly on a path. Reads run four at a time and other probes sixteen; a timed-out kernel operation retains its slot until it exits.
 
