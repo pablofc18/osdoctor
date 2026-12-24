@@ -25,11 +25,13 @@ fn is_assignment(word: &str) -> bool {
         && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
 }
 
-/// Strip one pair of matching surrounding quotes.
+/// Strip the surrounding quotes of a word that is one quoted string.
 fn unquote(word: &str) -> &str {
     for q in ['"', '\''] {
-        if word.len() >= 2 && word.starts_with(q) && word.ends_with(q) {
-            return &word[1..word.len() - 1];
+        if let Some(inner) = word.strip_prefix(q).and_then(|w| w.strip_suffix(q)) {
+            if !inner.contains(q) {
+                return inner;
+            }
         }
     }
     word
@@ -39,25 +41,194 @@ fn unquote(word: &str) -> &str {
 /// the newline, which ends a command as `;` does.
 const OPERATORS: &[char] = &['&', '|', ';', '(', ')', '<', '>', '\n'];
 
-/// The program `sh -c cmd` would execute, or None when it cannot be resolved
-/// statically: an empty command, a builtin or reserved word, or a word that
-/// starts with shell syntax (operators, redirections, subshells, groups).
-/// Words are split on blanks and end at an operator (`foo;` is `foo`) or a
-/// newline; quoting inside a word is not interpreted.
+/// Where the word at the start of `text` ends: at a blank or an operator that
+/// is not quoted, escaped or inside `${...}`.
+fn word_end(text: &str) -> usize {
+    let (mut single, mut double, mut braces) = (false, false, 0usize);
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '\'' if single => single = false,
+            _ if single => {}
+            '\\' => {
+                chars.next();
+            }
+            '"' => double = !double,
+            '\'' if !double => single = true,
+            '$' if chars.peek().is_some_and(|&(_, next)| next == '{') => {
+                chars.next();
+                braces += 1;
+            }
+            '}' if braces > 0 => braces -= 1,
+            _ if double || braces > 0 => {}
+            c if c == ' ' || c == '\t' || OPERATORS.contains(&c) => return i,
+            _ => {}
+        }
+    }
+    text.len()
+}
+
+/// The word naming the program `sh -c cmd` would execute, quotes included, or
+/// None when it cannot be resolved statically: an empty command, a builtin or
+/// reserved word, or a word that starts with shell syntax (operators,
+/// redirections, subshells, groups).
+pub fn raw_command_word(cmd: &str) -> Option<&str> {
+    let mut rest = cmd;
+    // Whether an earlier command of the line set a variable.
+    let mut variables_set = false;
+    loop {
+        rest = rest.trim_start_matches([' ', '\t', '\n']);
+        let (word, after) = rest.split_at(word_end(rest));
+        if is_assignment(word) {
+            rest = after;
+            // `A=1 app` sets A for app only; `A=1; app` sets it in the shell.
+            for separator in [";", "&&", "\n"] {
+                if let Some(next) = after.strip_prefix(separator) {
+                    rest = next;
+                    variables_set = true;
+                }
+            }
+            continue;
+        }
+        let name = unquote(word);
+        if name.is_empty()
+            || word.starts_with(['{', '}'])
+            || SHELL_WORDS.contains(&name)
+            || (variables_set && word.contains('$'))
+        {
+            return None;
+        }
+        return Some(word);
+    }
+}
+
+/// [`raw_command_word`] as a report shows it, without surrounding quotes.
 pub fn command_word(cmd: &str) -> Option<&str> {
-    let word = cmd
-        .trim_start_matches([' ', '\t', '\n'])
-        .split([' ', '\t'])
-        .find(|w| !w.is_empty() && !is_assignment(w))?;
-    if word.starts_with(OPERATORS) || word.starts_with(['{', '}']) {
-        return None;
+    raw_command_word(cmd).map(unquote)
+}
+
+/// Why the value of a word is unknown.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unexpanded {
+    /// It holds syntax that only running the shell resolves.
+    Syntax,
+    /// A variable would take it past the size limit.
+    TooLong,
+}
+
+/// Deepest nesting of `${NAME:-default}` that is followed.
+const MAX_NESTING: usize = 16;
+
+/// The text sh turns `word` into: quotes and escapes removed, `$NAME`,
+/// `${NAME}`, `${NAME-default}` and `${NAME:-default}` expanded. Command
+/// substitutions, patterns, other `${...}` forms, `~user` and values sh would
+/// split into several words are not resolved. A leading `~/` is kept.
+pub fn expand_word(word: &str, cap: usize) -> Result<String, Unexpanded> {
+    if word
+        .strip_prefix('~')
+        .is_some_and(|r| !r.is_empty() && !r.starts_with('/'))
+    {
+        return Err(Unexpanded::Syntax);
     }
-    let word = word.find(OPERATORS).map_or(word, |i| &word[..i]);
-    let word = unquote(word);
-    if word.is_empty() || SHELL_WORDS.contains(&word) {
-        return None;
+    let mut expander = Expander {
+        chars: word.chars().peekable(),
+        cap,
+    };
+    expander.expand(false, 0)
+}
+
+struct Expander<'a> {
+    chars: std::iter::Peekable<std::str::Chars<'a>>,
+    cap: usize,
+}
+
+impl Expander<'_> {
+    /// Expand to the end of the word or, when `depth` is not 0, to the `}`
+    /// that closes a default value. `quoted` is whether it starts inside
+    /// double quotes.
+    fn expand(&mut self, quoted: bool, depth: usize) -> Result<String, Unexpanded> {
+        if depth > MAX_NESTING {
+            return Err(Unexpanded::Syntax);
+        }
+        let mut double = quoted;
+        let mut out = String::new();
+        loop {
+            let Some(c) = self.chars.next() else {
+                // An open quote or brace: sh refuses the command.
+                return if double || depth > 0 {
+                    Err(Unexpanded::Syntax)
+                } else {
+                    Ok(out)
+                };
+            };
+            match c {
+                '}' if depth > 0 && double == quoted => return Ok(out),
+                '"' => double = !double,
+                '\'' if !double => loop {
+                    match self.chars.next().ok_or(Unexpanded::Syntax)? {
+                        '\'' => break,
+                        c => out.push(c),
+                    }
+                },
+                '\\' => {
+                    let next = self.chars.next().ok_or(Unexpanded::Syntax)?;
+                    if double
+                        && !matches!(next, '$' | '`' | '"' | '\\')
+                        && !(next == '}' && depth > 0)
+                    {
+                        out.push('\\');
+                    }
+                    out.push(next);
+                }
+                '$' => out.push_str(&self.variable(double, depth)?),
+                '`' => return Err(Unexpanded::Syntax),
+                '*' | '?' | '[' if !double => return Err(Unexpanded::Syntax),
+                c => out.push(c),
+            }
+            if out.len() > self.cap {
+                return Err(Unexpanded::TooLong);
+            }
+        }
     }
-    Some(word)
+
+    /// The value of the variable after a `$`.
+    fn variable(&mut self, double: bool, depth: usize) -> Result<String, Unexpanded> {
+        let braced = self.chars.next_if_eq(&'{').is_some();
+        let mut name = String::new();
+        while let Some(c) = self
+            .chars
+            .next_if(|&c| c == '_' || c.is_ascii_alphanumeric())
+        {
+            name.push(c);
+        }
+        if name.is_empty() || name.starts_with(|c: char| c.is_ascii_digit()) {
+            return Err(Unexpanded::Syntax);
+        }
+        let mut value = match std::env::var(&name) {
+            Ok(value) => Some(value),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => return Err(Unexpanded::Syntax),
+        };
+        // sh splits an unquoted value at blanks and expands its patterns.
+        if !double
+            && value
+                .as_ref()
+                .is_some_and(|v| v.contains([' ', '\t', '\n', '*', '?', '[']))
+        {
+            return Err(Unexpanded::Syntax);
+        }
+        if braced && self.chars.next_if_eq(&'}').is_none() {
+            if self.chars.next_if_eq(&':').is_some() {
+                value = value.filter(|v| !v.is_empty());
+            }
+            if self.chars.next() != Some('-') {
+                return Err(Unexpanded::Syntax);
+            }
+            let default = self.expand(double, depth + 1)?;
+            value = value.or(Some(default));
+        }
+        Ok(value.unwrap_or_default())
+    }
 }
 
 #[cfg(test)]
@@ -117,5 +288,92 @@ mod tests {
         assert_eq!(command_word("exec foo"), None);
         assert_eq!(command_word(""), None);
         assert_eq!(command_word("\"\""), None);
+    }
+
+    #[test]
+    fn quotes_and_escapes_keep_a_word_together() {
+        assert_eq!(command_word("\"a b\" c"), Some("a b"));
+        assert_eq!(command_word("a\\ b c"), Some("a\\ b"));
+        assert_eq!(command_word("\"$A\"/b c"), Some("\"$A\"/b"));
+        assert_eq!(command_word("${A:-b c}/d; e"), Some("${A:-b c}/d"));
+        assert_eq!(command_word("A='x y' app"), Some("app"));
+        assert_eq!(command_word("'a;b' c"), Some("a;b"));
+        // The quotes around the whole word are not one pair.
+        assert_eq!(command_word("\"a\"/\"b\""), Some("\"a\"/\"b\""));
+    }
+
+    #[test]
+    fn a_variable_set_earlier_in_the_line_is_not_guessed() {
+        assert_eq!(command_word("A=1; app"), Some("app"));
+        assert_eq!(command_word("A=1 && app"), None);
+        assert_eq!(command_word("A=1\napp"), Some("app"));
+        assert_eq!(command_word("D=~/x; $D/scripts/a"), None);
+        assert_eq!(
+            command_word("D=~/x $HOME/scripts/a"),
+            Some("$HOME/scripts/a")
+        );
+        assert_eq!(command_word("A=$(foo bar) app"), None);
+    }
+
+    #[test]
+    fn words_expand_like_sh() {
+        let _g = crate::ENV_MUTEX.lock().unwrap();
+        std::env::set_var("OSD_TEST_WORD", "/w");
+        std::env::set_var("OSD_TEST_SPACED", "/a b");
+        std::env::set_var("OSD_TEST_EMPTY", "");
+        std::env::remove_var("OSD_TEST_UNSET");
+        let words = [
+            "$OSD_TEST_WORD/x",
+            "\"$OSD_TEST_WORD\"/x",
+            "\"${OSD_TEST_WORD}/my scripts/x\"",
+            "$OSD_TEST_WORD/my\\ scripts/x",
+            "\"a\\b\\$c\\\"d\"",
+            "'$OSD_TEST_WORD'/x",
+            "\"$OSD_TEST_SPACED\"/x",
+            "${OSD_TEST_UNSET:-$OSD_TEST_WORD/.config}/x",
+            "\"${OSD_TEST_UNSET:-$OSD_TEST_WORD/.config}/x\"",
+            "${OSD_TEST_WORD:-/other}/x",
+            "${OSD_TEST_EMPTY:-/d}/x",
+            "${OSD_TEST_EMPTY-/d}/x",
+            "${OSD_TEST_UNSET-${OSD_TEST_UNSET:-/n}}/x",
+            "$OSD_TEST_UNSET/x",
+            "\"a\\}b\"",
+        ];
+        for word in words {
+            // sh itself is the reference.
+            let sh = std::process::Command::new("/bin/sh")
+                .args(["-c", &format!("printf %s {word}")])
+                .output()
+                .unwrap();
+            assert_eq!(
+                expand_word(word, 1024).as_deref(),
+                Ok(&*String::from_utf8(sh.stdout).unwrap()),
+                "{word}"
+            );
+        }
+        for word in [
+            "$(x)",
+            "$",
+            "`x`",
+            "a*",
+            "a?",
+            "[a]",
+            "~user/x",
+            "$1",
+            "${#A}",
+            "${A%b}",
+            "${A:=b}",
+            "${A",
+            "\"a",
+            "'a",
+            "$OSD_TEST_SPACED/x",
+            "${A:-$(x)}",
+        ] {
+            assert_eq!(expand_word(word, 1024), Err(Unexpanded::Syntax), "{word}");
+        }
+        assert_eq!(expand_word("~/x", 9), Ok("~/x".to_string()));
+        assert_eq!(expand_word("$OSD_TEST_WORD/x", 1), Err(Unexpanded::TooLong));
+        let deep = format!("{}{}", "${A:-".repeat(100_000), "}".repeat(100_000));
+        assert_eq!(expand_word(&deep, 1024), Err(Unexpanded::Syntax));
     }
 }

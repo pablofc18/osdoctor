@@ -8,7 +8,7 @@ mod json;
 
 use crate::model::{CheckResult, CheckStatus};
 use crate::util::fs::{config_home, expand_home_path, file_exists, join_path, read_file};
-use crate::util::shell::command_word;
+use crate::util::shell::{command_word, expand_word, raw_command_word, Unexpanded};
 use crate::util::strings::{expand_env_vars, push_unique_capped, Detail};
 use json::Value;
 
@@ -196,16 +196,20 @@ fn scan_commands(
         // sh joins a line that ends in a backslash with the next one before
         // it looks for words, even in the middle of a name.
         let cmd = cmd.replace("\\\n", "");
-        let Some(prog) = command_word(&cmd) else {
+        let (Some(word), Some(prog)) = (raw_command_word(&cmd), command_word(&cmd)) else {
             continue;
         };
-        // sh -c expands environment variables before running the program.
-        let Some(expanded) = expand_env_vars(prog, EXPANSION_MAX_BYTES) else {
-            complete = false;
-            continue;
+        let expanded = match expand_word(word, EXPANSION_MAX_BYTES) {
+            Ok(expanded) => expanded,
+            // Only running the shell tells which program this is.
+            Err(Unexpanded::Syntax) => continue,
+            Err(Unexpanded::TooLong) => {
+                complete = false;
+                continue;
+            }
         };
         if expanded.contains(['$', '`']) || !looks_like_local_script(&expanded) {
-            continue; // command substitution, or not a local script
+            continue; // a literal `$`, or not a local script
         }
         *checked += 1;
         match file_exists(&resolve_script(&expanded, start_dir)) {
@@ -722,6 +726,30 @@ mod tests {
         assert_eq!(checked, 3);
         assert_eq!(missing, vec!["${OSD_TEST_WAYBAR}/scripts/gone".to_string()]);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn quoted_and_defaulted_paths_are_found() {
+        // The bug: sh runs all of these, but they were reported missing.
+        let _g = crate::ENV_MUTEX.lock().unwrap();
+        let dir = unique_dir("waybar_quoted");
+        std::fs::create_dir_all(dir.join("my scripts")).unwrap();
+        std::fs::create_dir_all(dir.join("scripts")).unwrap();
+        std::fs::write(dir.join("my scripts/x"), "").unwrap();
+        std::fs::write(dir.join("scripts/x"), "").unwrap();
+        std::env::set_var("OSD_TEST_QUOTED", dir.join("scripts"));
+        std::env::remove_var("OSD_TEST_NOT_SET");
+        let content = r#"{
+          "a": { "exec": "\"$OSD_TEST_QUOTED\"/../scripts/x" },
+          "b": { "exec": "${OSD_TEST_NOT_SET:-$OSD_TEST_QUOTED}/../scripts/x --flag" },
+          "c": { "exec": "\"$OSD_TEST_QUOTED/../my scripts/x\" --flag" },
+          "d": { "exec": "$OSD_TEST_QUOTED/../my\\ scripts/x" },
+          "e": { "exec": "\"$OSD_TEST_QUOTED\"/../scripts/gone" }
+        }"#;
+        let (missing, checked) = scan(content, "/nonexistent");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(missing, ["\"$OSD_TEST_QUOTED\"/../scripts/gone"]);
+        assert_eq!(checked, 5);
     }
 
     #[test]
