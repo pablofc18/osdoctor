@@ -218,6 +218,25 @@ pub fn run_all(results: &mut Vec<CheckResult>, cfg: &Config) {
     desktop::run(results, cfg);
 }
 
+/// Whether `line` is systemctl saying that there is no bus to connect to, as
+/// outside a user session. A bus that exists but refuses is another matter.
+/// Up to version 256 systemctl says "Failed to connect to bus: ...", since 257
+/// "Failed to connect to user scope bus via local transport: ...".
+fn is_missing_bus(line: &str) -> bool {
+    let Some((bus, reason)) = line
+        .trim()
+        .strip_prefix("Failed to connect to ")
+        .and_then(|rest| rest.split_once(": "))
+    else {
+        return false;
+    };
+    matches!(
+        bus,
+        "bus" | "user scope bus via local transport" | "system scope bus via local transport"
+    ) && (matches!(reason, "No medium found" | "No such file or directory")
+        || reason.starts_with("$DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined"))
+}
+
 fn unexpected_query_failure(
     id: &'static str,
     group: &'static str,
@@ -233,8 +252,7 @@ fn unexpected_query_failure(
     }
     let unrelated = if tool == "systemctl" {
         stderr.contains("System has not been booted with systemd as init system")
-            || stderr.contains("Failed to connect to bus: No medium found")
-            || stderr.contains("Failed to connect to bus: No such file or directory")
+            || stderr.lines().any(is_missing_bus)
     } else {
         stdout.starts_with("Couldn't connect to ") || stderr.starts_with("Couldn't connect to ")
     };
@@ -265,6 +283,29 @@ fn unexpected_query_failure(
 mod tests {
     use super::*;
     use crate::config::Mode;
+
+    #[test]
+    fn a_missing_bus_is_told_from_a_broken_one() {
+        for line in [
+            "Failed to connect to bus: No medium found",
+            "Failed to connect to bus: No such file or directory",
+            "Failed to connect to user scope bus via local transport: No medium found",
+            "Failed to connect to user scope bus via local transport: No such file or directory",
+            "Failed to connect to system scope bus via local transport: No such file or directory",
+            "Failed to connect to user scope bus via local transport: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined (consider using --machine=<user>@.host --user to connect to bus of other user)",
+        ] {
+            assert!(is_missing_bus(line), "{line}");
+        }
+        for line in [
+            "Failed to connect to bus: Connection refused",
+            "Failed to connect to user scope bus via local transport: Connection refused",
+            "Failed to connect to user scope bus via machine transport: No such file or directory",
+            "No medium found",
+            "",
+        ] {
+            assert!(!is_missing_bus(line), "{line}");
+        }
+    }
 
     #[test]
     fn check_ids_are_unique() {

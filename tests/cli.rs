@@ -1180,6 +1180,31 @@ fn issue_55_skip_is_a_real_check_result() {
     assert!(text.contains("\"status\": \"skip\""), "{text}");
 }
 
+/// The bug: systemctl 257 and newer words this error differently, so a scan
+/// from cron or over SSH warned that the query had failed.
+#[test]
+fn no_user_session_is_a_skip_with_the_newer_systemctl_message() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new();
+    let path = dir.join("systemctl");
+    std::fs::write(&path, "#!/bin/sh\necho 'Failed to connect to user scope bus via local transport: No medium found' >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = bin_in(&dir)
+        .env("PATH", &*dir)
+        .env("XDG_SESSION_TYPE", "wayland")
+        .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+        .args(["scan", "--strict", "--only", "audio-stack,xdg-portal"])
+        .output()
+        .unwrap();
+    let text = stdout_of(&out);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert_eq!(
+        text.matches("- No systemd user session available").count(),
+        2,
+        "{text}"
+    );
+}
+
 #[test]
 fn issue_57_unexpected_query_errors_are_warnings() {
     use std::os::unix::fs::PermissionsExt;

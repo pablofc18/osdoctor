@@ -87,7 +87,10 @@ fn capture_with_stdin(command: &mut Command, timeout: Duration, stdin: Stdio) ->
         return Captured::empty(Exit::ScanTimedOut);
     }
     let deadline = within_scan(Instant::now() + timeout);
+    // Checks read what tools print, and the C library translates some errors.
     let Ok(mut child) = command
+        .env("LC_ALL", "C.UTF-8")
+        .env_remove("LANGUAGE")
         .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -255,6 +258,24 @@ mod tests {
         assert_eq!(c.stdout, "out\n");
         assert_eq!(c.stderr, "err\n");
         assert_eq!(c.exit, Exit::Code(3));
+    }
+
+    #[test]
+    fn tools_run_untranslated() {
+        // The bug: in a Spanish session systemctl's "No medium found" was not
+        // recognised, because the C library translates it.
+        let _g = crate::ENV_MUTEX.lock().unwrap();
+        let saved = ["LC_ALL", "LANGUAGE"].map(|k| (k, std::env::var_os(k)));
+        std::env::set_var("LC_ALL", "es_ES.UTF-8");
+        std::env::set_var("LANGUAGE", "es");
+        let c = run_capture("sh", &["-c", "echo \"$LC_ALL,$LANGUAGE\""]);
+        for (name, value) in saved {
+            match value {
+                Some(v) => std::env::set_var(name, v),
+                None => std::env::remove_var(name),
+            }
+        }
+        assert_eq!(c.stdout, "C.UTF-8,\n");
     }
 
     #[test]
