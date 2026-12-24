@@ -182,7 +182,9 @@ impl Expander<'_> {
                 }
                 '$' => out.push_str(&self.variable(double, depth)?),
                 '`' => return Err(Unexpanded::Syntax),
-                '*' | '?' | '[' if !double => return Err(Unexpanded::Syntax),
+                // A blank gets here only inside a default value, which sh then
+                // splits into a program and its arguments.
+                '*' | '?' | '[' | ' ' | '\t' | '\n' if !double => return Err(Unexpanded::Syntax),
                 c => out.push(c),
             }
             if out.len() > self.cap {
@@ -338,6 +340,9 @@ mod tests {
             "${OSD_TEST_UNSET-${OSD_TEST_UNSET:-/n}}/x",
             "$OSD_TEST_UNSET/x",
             "\"a\\}b\"",
+            "${OSD_TEST_UNSET:-\"/a b\"}/x",
+            "${OSD_TEST_UNSET:-/a\\ b}/x",
+            "\"${OSD_TEST_UNSET:-/a b}/x\"",
         ];
         for word in words {
             // sh itself is the reference.
@@ -368,6 +373,9 @@ mod tests {
             "'a",
             "$OSD_TEST_SPACED/x",
             "${A:-$(x)}",
+            "${OSD_TEST_UNSET:-$OSD_TEST_WORD/x --flag}",
+            "${OSD_TEST_UNSET-~/x\t--flag}",
+            "${OSD_TEST_UNSET:-${OSD_TEST_EMPTY:-/x --flag}}",
         ] {
             assert_eq!(expand_word(word, 1024), Err(Unexpanded::Syntax), "{word}");
         }

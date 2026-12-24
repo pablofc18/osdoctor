@@ -744,11 +744,13 @@ mod tests {
           "b": { "exec": "${OSD_TEST_NOT_SET:-$OSD_TEST_QUOTED}/../scripts/x --flag" },
           "c": { "exec": "\"$OSD_TEST_QUOTED/../my scripts/x\" --flag" },
           "d": { "exec": "$OSD_TEST_QUOTED/../my\\ scripts/x" },
-          "e": { "exec": "\"$OSD_TEST_QUOTED\"/../scripts/gone" }
+          "e": { "exec": "\"$OSD_TEST_QUOTED\"/../scripts/gone" },
+          "f": { "exec": "${OSD_TEST_NOT_SET:-$OSD_TEST_QUOTED/x --flag}" }
         }"#;
         let (missing, checked) = scan(content, "/nonexistent");
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(missing, ["\"$OSD_TEST_QUOTED\"/../scripts/gone"]);
+        // sh splits the value of "f" into a script and its flag: not judged.
         assert_eq!(checked, 5);
     }
 
